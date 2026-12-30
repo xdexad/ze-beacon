@@ -17,6 +17,8 @@ extern volatile uint32_t board_ms;
 
 bool board_reset_was_power_on(void);
 char const *board_reset_reason(void);  // call once, clears the flags
+bool board_started_by_jump(void);
+void board_stay_off_the_bus(void);
 void board_enter_rom(void) __attribute__((noreturn));
 void board_reset(void) __attribute__((noreturn));
 void board_watchdog_start(void);  // about 2 s

@@ -5,6 +5,12 @@ static void put(boot_keep_t *keep, uint32_t starts) {
   keep->starts_check = ~starts;
 }
 
+bool boot_wants_reset(boot_keep_t *keep, bool jumped) {
+  bool const again = keep->clean == BOOT_CLEAN;
+  keep->clean = jumped && !again ? BOOT_CLEAN : 0;
+  return jumped && !again;
+}
+
 bool boot_wants_rom(boot_keep_t *keep, bool power_on) {
   if (keep->request == BOOT_REQUEST) {
     keep->request = 0;

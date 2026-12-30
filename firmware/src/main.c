@@ -80,8 +80,11 @@ static void leave(ask_t ask) {
 }
 
 int main(void) {
-  bool const to_rom = boot_wants_rom(&boot_keep, board_reset_was_power_on());
+  if (boot_wants_reset(&boot_keep, board_started_by_jump())) board_reset();
+  bool const power_on = board_reset_was_power_on();
+  bool const to_rom = boot_wants_rom(&boot_keep, power_on);
   char const *const reason = board_reset_reason();
+  if (!power_on) board_stay_off_the_bus();
   if (to_rom) board_enter_rom();
   board_watchdog_start();
   board_clocks_init();

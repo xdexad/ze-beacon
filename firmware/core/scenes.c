@@ -339,7 +339,7 @@ static void d_morse(scene_in_t const *in, frame_t *out) {  // 200 ms a dot: slow
 
 // ---------------------------------------------------------------- states: different in pattern as well as in colour
 static void d_idle(scene_in_t const *in, frame_t *out) {
-  out->tip = px_scale(in->c1, PCT(9) + mul16(wave16(phase16(in->t, 9000)), PCT(7)));
+  out->tip = px_scale(in->c1, PCT(16) + mul16(wave16(phase16(in->t, 9000)), PCT(12)));
   out->side = black;
 }
 

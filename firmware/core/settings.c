@@ -27,7 +27,7 @@ void settings_default(settings_t *s) {
   s->bright = 100;
   s->limit = 50;
   s->gain[0] = 100;
-  s->gain[1] = 87;  // green is about 15 % too strong at full white, by calculation
+  s->gain[1] = 45;  // chosen by eye on board no. 1: with 87, the calculated value, warm tones looked green
   s->gain[2] = 100;
   s->touch = 1;
   s->touch_step = 40;

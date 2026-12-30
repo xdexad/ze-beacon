@@ -36,6 +36,18 @@ char const *board_reset_reason(void) {
   return "other";
 }
 
+// The ROM loader starts us with a jump ("leave") and leaves its clocks behind. Only a reset gives a clean chip.
+bool board_started_by_jump(void) {
+  uint32_t const flags = RCC_CSR2_PWRRSTF | RCC_CSR2_IWDGRSTF | RCC_CSR2_WWDGRSTF | RCC_CSR2_SFTRSTF | RCC_CSR2_PINRSTF |
+                         RCC_CSR2_OBLRSTF | RCC_CSR2_LPWRRSTF;
+  return !(RCC->CSR2 & flags) || (RCC->CR & RCC_CR_HSIUSB48ON) || (RCC->APBENR1 & RCC_APBENR1_USBEN);
+}
+
+// Some hubs lose a device that goes and comes back within a few milliseconds. Off the bus for a quarter of a second.
+void board_stay_off_the_bus(void) {
+  for (volatile uint32_t n = 12000000u / 4u / 10u; n; n--) {}  // at 12 MHz, about 10 cycles a turn
+}
+
 void board_enter_rom(void) {
   uint32_t const *rom = (uint32_t const *) ROM_BASE;
   __disable_irq();
@@ -76,13 +88,6 @@ void board_clocks_init(void) {
   RCC->APBENR1 |= RCC_APBENR1_TIM3EN | RCC_APBENR1_USBEN | RCC_APBENR1_CRSEN;
   RCC->APBENR2 |= RCC_APBENR2_SYSCFGEN | RCC_APBENR2_TIM1EN | RCC_APBENR2_ADCEN;
   (void) RCC->APBENR2;
-  // When the ROM loader starts us with "leave", its USB port is still on: pulled up, addressed, its interrupt enabled.
-  // Reset it here, so that the computer sees one device go and another one come.
-  NVIC_DisableIRQ(USB_DRD_FS_IRQn);
-  RCC->APBRSTR1 |= RCC_APBRSTR1_USBRST;
-  (void) RCC->APBRSTR1;
-  RCC->APBRSTR1 &= ~RCC_APBRSTR1_USBRST;
-  NVIC_ClearPendingIRQ(USB_DRD_FS_IRQn);
   // the CRS trims HSIUSB48 to the USB start of frame (reset value of CRS_CFGR: SYNC = USB SOF, 1 kHz)
   CRS->CR |= CRS_CR_AUTOTRIMEN | CRS_CR_CEN;
   SystemCoreClock = 48000000u;
