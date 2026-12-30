@@ -1,0 +1,493 @@
+"""The daemon: the only owner of the serial ports.
+
+It keeps what every lamp should show and makes it so, whatever is plugged in, pulled out, or sent by a program that dies a
+moment later."""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import signal
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import __version__, config, ipc, proto
+from .device import Beacon
+from .errors import BeaconError, UsageError
+from .fleet import MOVING, Fleet, Result, check_line, spread
+from .service import Request, Service
+from .sources import Book, Source
+
+log = logging.getLogger("beacon")
+
+REFRESH = 10.0  # seconds between two heartbeats of a state
+STATE_TTL = 30  # what the board gets: it falls back by itself when we are gone
+ALIGN = 300.0  # seconds between two clock settings
+PORTS = 1.0  # seconds between two looks at the ports
+
+
+@dataclass
+class Look:
+    """What a user asked for, on one or many boards. Moving scenes run over all boards that share the same Look."""
+
+    line: str
+    moving: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        words = self.line.split()
+        self.moving = len(words) > 1 and words[0] == "scene" and words[1] in MOVING
+
+
+@dataclass
+class Lamp:
+    beacon: Beacon
+    sent: str = ""
+    sent_at: float = 0.0
+    aligned: float = 0.0
+    failures: int = 0
+
+
+class Daemon(Service):
+    def __init__(self, fleet: Fleet | None = None, settings: dict[str, Any] | None = None) -> None:
+        super().__init__(fleet)
+        self.settings = config.load() if settings is None else settings
+        self.book = Book()
+        self.lamps: dict[str, Lamp] = {}  # by serial
+        self.looks: dict[str, Look] = {}  # by serial; kept while a board is away
+        self.live: dict[str, str] = {}  # serial -> who draws it by itself (a show, music, a script)
+        self.shows: dict[str, threading.Event] = {}
+        self.extras: list[Any] = []  # notifications, webhook, ...: things with close()
+        self.on_touch: list[Callable[[Beacon, str], bool]] = []
+        self._lock = threading.RLock()
+        self._work = threading.Condition(self._lock)
+        self._dirty = True
+        self._stop = threading.Event()
+        self._released_until = 0.0
+        self._port_names: object = None
+        self._engine: threading.Thread | None = None
+
+    # -- life ---------------------------------------------------------------------------------------------------------
+    def start(self) -> Daemon:
+        self._engine = threading.Thread(target=self._loop, name="engine", daemon=True)
+        self._engine.start()
+        return self
+
+    def poke(self) -> None:
+        with self._work:
+            self._dirty = True
+            self._work.notify_all()
+
+    def _loop(self) -> None:
+        next_ports = 0.0
+        while not self._stop.is_set():
+            now = time.monotonic()
+            try:
+                if now >= next_ports:
+                    self._ports(now)
+                    next_ports = now + PORTS
+                self._apply()
+            except Exception:  # the lamp must go on
+                log.exception("engine")
+            with self._work:
+                if not self._dirty:
+                    self._work.wait(max(0.01, next_ports - time.monotonic()))
+
+    def _port_state(self) -> object:
+        """Something cheap that changes when a port comes or goes. Asking the system for all details costs more."""
+        from . import paths
+
+        try:
+            names = [n for n in os.listdir("/dev") if n.startswith(("ttyACM", "cu.usbmodem"))]
+        except OSError:
+            return object()  # Windows: always look
+        sims = [str(p) for p in paths.sim_dir().glob("*/*")] if paths.sim_dir().is_dir() else []
+        return sorted(names) + sorted(sims)
+
+    def _ports(self, now: float) -> None:
+        if now < self._released_until:
+            return
+        state = self._port_state()
+        if state == self._port_names and not self.fleet.errors and not any(x.beacon.gone for x in self.lamps.values()):
+            return
+        self._port_names = state
+        new = self.fleet.refresh()
+        with self._lock:
+            here = {b.serial for b in self.fleet.boards}
+            for serial in [s for s in self.lamps if s not in here]:
+                log.info("gone: %s", self.lamps[serial].beacon.label)
+                del self.lamps[serial]
+                self._dirty = True
+            for b in new:
+                log.info("found: %s on %s", b.label, b.port.path)
+                self.lamps[b.serial] = Lamp(b)
+                self._dirty = True
+        for b in new:
+            with contextlib.suppress(BeaconError):
+                b.command("events on")
+
+    # -- what every lamp should show ----------------------------------------------------------------------------------
+    def wanted(self) -> dict[str, str]:
+        """serial -> protocol line, for all lamps that are not drawn by a show."""
+        boards = [b for b in self.fleet.boards if b.serial in self.lamps]
+        out: dict[str, str] = {}
+        done: set[int] = set()
+        for b in boards:
+            look = self.looks.get(b.serial)
+            if look is None:
+                out[b.serial] = "clear"
+            elif look.moving and id(look) not in done:
+                done.add(id(look))
+                out.update(spread([x for x in boards if self.looks.get(x.serial) is look], look.line))
+            elif not look.moving:
+                out[b.serial] = look.line
+        for serial, source in self.assign(boards).items():
+            out[serial] = self.source_line(source)
+        return {s: line for s, line in out.items() if s not in self.live}
+
+    def source_line(self, s: Source) -> str:
+        if s.look:
+            return s.look if " ttl=" in s.look else f"{s.look} ttl={STATE_TTL}"
+        n = f" n={min(s.n, 5)}" if s.state == "working" and s.n else ""
+        return f"state {s.state}{n} ttl={STATE_TTL}"
+
+    def assign(self, boards: list[Beacon]) -> dict[str, Source]:
+        """Which source each lamp shows. The layouts live in layout.py."""
+        from .layout import assign
+
+        return assign(self.book, boards, self.fleet, self.settings)
+
+    def _apply(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self.book.expire(now)
+            self._dirty = False
+            if now < self._released_until:
+                return
+            jobs = []
+            for serial, line in self.wanted().items():
+                lamp = self.lamps[serial]
+                again = " ttl=" in line and now - lamp.sent_at >= REFRESH
+                if line != lamp.sent or again:
+                    jobs.append((lamp, line))
+        if jobs:
+            self.fleet._parallel(lambda job: self._put(*job), jobs)
+
+    def _put(self, lamp: Lamp, line: str) -> None:
+        now = time.monotonic()
+        try:
+            if "phase=" in line and (not lamp.aligned or now - lamp.aligned > ALIGN):
+                from .fleet import clock_ms
+
+                lamp.beacon.align(clock_ms)
+                lamp.aligned = now
+            lamp.beacon.command(line)
+            lamp.sent, lamp.sent_at, lamp.failures = line, now, 0
+        except BeaconError as e:
+            lamp.failures += 1
+            lamp.sent = "" if lamp.failures < 5 else line  # do not shout the same wrong line for ever
+            lamp.sent_at = now
+            log.warning("%s: %s", lamp.beacon.label, e)
+
+    # -- finger -------------------------------------------------------------------------------------------------------
+    def on_gone(self, beacon: Beacon) -> None:
+        self.poke()
+
+    def on_event(self, beacon: Beacon, text: str) -> None:
+        super().on_event(beacon, text)
+        if text.startswith("touch "):
+            threading.Thread(target=self._touch, args=(beacon, text[6:]), daemon=True).start()  # not in the reader
+
+    def _touch(self, beacon: Beacon, gesture: str) -> None:
+        """A tap acknowledges what the lamp shows and brings its window to the front. It never approves anything."""
+        for hook in self.on_touch:
+            if hook(beacon, gesture):
+                return
+        with self._lock:
+            if beacon.serial in self.live:
+                return
+            source = self.assign(self.fleet.boards).get(beacon.serial)
+            if gesture == "tap" and source and source.state != "idle":
+                window, source.acknowledged = source.window, True
+                if source.state in ("done", "notice"):
+                    self.book.drop(source.name)
+            else:
+                window = ""
+                source = None
+        if source is None:
+            if gesture == "tap":
+                self._next_scene(beacon)
+            elif gesture == "double":
+                with contextlib.suppress(BeaconError):
+                    beacon.command("off" if beacon.status().get("on") == "1" else "on")
+        elif window:
+            from .windows import raise_window
+
+            raise_window(window)
+        self.poke()
+
+    def _next_scene(self, beacon: Beacon) -> None:
+        with contextlib.suppress(BeaconError):
+            festive = beacon.command("scenes festive").split()
+            now = beacon.status()["scene"].split(",")[0]
+            i = festive.index(now) + 1 if now in festive else 0
+            with self._lock:
+                self.looks[beacon.serial] = Look(f"scene {festive[i % len(festive)]}")
+
+    # -- shows: programs that draw by themselves ----------------------------------------------------------------------
+    def begin_show(self, name: str, run: Callable[[list[str], threading.Event], None], on: str | None) -> list[str]:
+        """run(serials, stop) draws in its own thread; the lamps belong to it until it ends or a newer show takes them."""
+        serials = [b.serial for b in self.fleet.select(on)]
+        self.end_show(name)
+        stop = threading.Event()
+        with self._lock:
+            for s in serials:
+                self.live[s] = name
+            self.shows[name] = stop
+
+        def body() -> None:
+            try:
+                run(serials, stop)
+            except Exception:
+                log.exception("show %s", name)
+            finally:
+                self._show_over(name, stop)
+
+        threading.Thread(target=body, name=f"show {name}", daemon=True).start()
+        return serials
+
+    def _show_over(self, name: str, stop: threading.Event) -> None:
+        with self._lock:
+            if self.shows.get(name) is stop:
+                del self.shows[name]
+                for s in [s for s, who in self.live.items() if who == name]:
+                    del self.live[s]
+                    if s in self.lamps:
+                        self.lamps[s].sent = ""
+        self.poke()
+
+    def end_show(self, name: str | None = None) -> list[str]:
+        with self._lock:
+            names = [name] if name else list(self.shows)
+            stops = [(n, self.shows[n]) for n in names if n in self.shows]
+        for n, stop in stops:
+            stop.set()
+            self._show_over(n, stop)
+        return [n for n, _ in stops]
+
+    def draw(self, name: str, lines: dict[str, str]) -> None:
+        """One step of a show: a line per serial. Boards that are away or taken by someone else are left out."""
+        with self._lock:
+            jobs = [
+                (self.lamps[s].beacon, line)
+                for s, line in lines.items()
+                if self.live.get(s) == name and s in self.lamps
+            ]
+
+        def one(job: tuple[Beacon, str]) -> None:
+            with contextlib.suppress(BeaconError):
+                job[0].command(job[1])
+
+        self.fleet._parallel(one, jobs)
+
+    # -- requests -----------------------------------------------------------------------------------------------------
+    def op_version(self, _: Request) -> Request:
+        return {"version": __version__, "daemon": True, "pid": os.getpid(), "shows": list(self.shows)}
+
+    def op_list(self, request: Request) -> Request:
+        reply = super().op_list(request)
+        with self._lock:
+            assigned = self.assign(self.fleet.boards)
+            for row in reply["boards"]:
+                s = assigned.get(row["serial"])
+                row["source"] = s.name if s else None
+                row["drawn_by"] = self.live.get(row["serial"])
+        return reply
+
+    def show(self, on: str | None, line: str) -> list[Result]:
+        check_line(line)
+        boards = self.fleet.select(on)
+        words = line.split()
+        if words[0] in ("on", "off") or " ttl=" in line:
+            return self.fleet.each(boards, lambda b: b.command(line))
+        # one board answers first, so that a wrong scene name is an error for the user and not a line in the log
+        probe = self.fleet.each(boards[:1], lambda b: b.command(line))
+        if probe[0].error:
+            return probe
+        look = None if line == "clear" else Look(line)
+        with self._lock:
+            taken = {self.live[b.serial] for b in boards if b.serial in self.live}
+        for name in taken:
+            self.end_show(name)  # a hand on the switch wins over a show
+        with self._lock:
+            for b in boards:
+                if look is None:
+                    self.looks.pop(b.serial, None)
+                else:
+                    self.looks[b.serial] = look
+                lamp = self.lamps.get(b.serial)
+                if lamp and lamp.sent != line:
+                    lamp.sent = ""
+        self._apply()
+        self.poke()
+        return [Result(b) for b in boards]
+
+    def op_state(self, request: Request) -> Request:
+        name = str(request.get("source") or "cli")[:120]
+        with self._lock:
+            if request.get("state") in (None, "", "gone"):
+                self.book.drop(name)
+            else:
+                self.book.put(
+                    name,
+                    str(request["state"]),
+                    min(max(float(request.get("ttl") or 30), 1), 86400),
+                    on=request.get("on"),
+                    n=request.get("n"),
+                    project=request.get("project"),
+                    window=request.get("window"),
+                    kind=request.get("kind"),
+                )
+        self.poke()
+        return {"results": []}
+
+    def op_sources(self, _: Request) -> Request:
+        now = time.monotonic()
+        with self._lock:
+            return {
+                "sources": [
+                    {
+                        "name": s.name,
+                        "state": s.state,
+                        "kind": s.kind,
+                        "project": s.project,
+                        "for": round(now - s.since),
+                        "expires_in": round(s.expires - now),
+                        "acknowledged": s.acknowledged,
+                    }
+                    for s in sorted(self.book.sources.values(), key=lambda s: s.rank, reverse=True)
+                ]
+            }
+
+    def op_save(self, request: Request) -> Request:
+        """The look the user chose is saved, not a state that happens to be shown."""
+
+        def save(b: Beacon) -> str:
+            look = self.looks.get(b.serial)
+            if look:
+                b.command(look.line)
+            reply = b.command("save")
+            self.lamps[b.serial].sent = ""
+            return reply
+
+        reply = self.report(self.fleet.each(self.fleet.select(request.get("on")), save))
+        self.poke()
+        return reply
+
+    def op_identify(self, request: Request) -> Request:
+        with self._lock:
+            for b in self.fleet.select(request.get("on")):
+                self.live.setdefault(b.serial, "identify")
+        try:
+            return super().op_identify(request)
+        finally:
+            with self._lock:
+                for s in [s for s, who in self.live.items() if who == "identify"]:
+                    del self.live[s]
+                    if s in self.lamps:
+                        self.lamps[s].sent = ""
+            self.poke()
+
+    def op_release(self, request: Request) -> Request:
+        """Let go of the ports for a while: flashing needs them. seconds=0 takes them back."""
+        seconds = min(max(float(request.get("seconds", 0)), 0), 3600)
+        with self._lock:
+            self._released_until = time.monotonic() + seconds if seconds else 0.0
+            self._port_names = None
+            if seconds:
+                self.lamps.clear()
+        if seconds:
+            self.fleet.close()
+        self.poke()
+        return {}
+
+    def op_newyear(self, request: Request) -> Request:
+        from . import newyear
+
+        plan = newyear.Plan.make(request.get("at") or "00:00", bool(request.get("rehearse")))
+        run = newyear.Party(self, plan).run
+        serials = self.begin_show("newyear", run, request.get("on"))
+        return {"midnight": plan.midnight, "boards": len(serials), "from": plan.begin, "until": plan.end}
+
+    def op_hold(self, request: Request) -> Request:
+        """Keep the engine and the finger rules away from the lamps, while a command uses them by hand."""
+        self.begin_show("hold", lambda _, stop: stop.wait(600) and None, request.get("on"))
+        return {}
+
+    def op_unhold(self, _: Request) -> Request:
+        self.end_show("hold")
+        return {}
+
+    def op_stop(self, request: Request) -> Request:
+        return {"stopped": self.end_show(request.get("show"))}
+
+    def op_reload(self, _: Request) -> Request:
+        with self._lock:
+            self.settings = config.load()
+            self.fleet.groups = config.groups()
+            self.fleet.order = config.load_fleet()["order"]
+        self.poke()
+        return {}
+
+    def op_quit(self, _: Request) -> Request:
+        threading.Timer(0.1, self._stop.set).start()
+        return {}
+
+    def wait(self) -> None:
+        while not self._stop.wait(3600):
+            pass
+
+    def close(self) -> None:
+        self._stop.set()
+        self.end_show()
+        for extra in self.extras:
+            with contextlib.suppress(Exception):
+                extra.close()
+        self.poke()
+        if self._engine:
+            self._engine.join(3)
+        with contextlib.suppress(BeaconError):
+            shown = self.assign(self.fleet.boards)
+            self.fleet.each([b for b in self.fleet.boards if b.serial in shown], lambda b: b.command("clear"))
+        self.fleet.close()
+
+
+def run(verbose: bool = False, on_ready: Callable[[Daemon], None] | None = None) -> int:
+    """The program "beacon daemon"."""
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+    )
+    if other := ipc.connect():
+        other.close()
+        raise UsageError("a daemon runs already. Stop it with: beacon daemon --stop")
+    d = Daemon()
+    server = ipc.Server(d.handle)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: d._stop.set())
+    d.start()
+    log.info("daemon %s ready, socket %s", __version__, ipc.address())
+    if on_ready:
+        on_ready(d)
+    try:
+        d.wait()
+    finally:
+        server.close()
+        d.close()
+        log.info("daemon ended")
+    return 0
+
+
+__all__ = ["Daemon", "Look", "proto", "run"]

@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from . import __version__, proto
@@ -29,10 +30,9 @@ class Session:
         self._client: Any = None
 
     def __enter__(self) -> Session:
-        with contextlib.suppress(ImportError):
-            from . import client
+        from . import ipc
 
-            self._client = client.connect()
+        self._client = ipc.connect()
         if self._client is None:
             from .service import Service
 
@@ -235,32 +235,64 @@ def cmd_flash(args: argparse.Namespace) -> int:
 
     image = flash.image_file(args.image)
     build = flash.check_image(image.read_bytes())
-    with contextlib.suppress(ImportError):
-        from . import client
-
-        if c := client.connect():
-            c.call({"op": "release", "seconds": 600})  # the daemon lets go of the ports
-            c.close()
-    ports, waiting, foreign = flash.targets(args.on, args.all)
-    out(f"Image: {image}, {image.stat().st_size} bytes, build {build}")
-    for f in foreign:
-        out(f"Left alone: {f.serial} at {f.path} is in a boot loader, but it is not a Beacon.")
-    if not ports and not waiting:
-        out("No Beacon found.\n  A new board: plug it in, it starts its boot loader by itself.")
-        out("  A board that hangs: hold the touch key while you plug it in, for 5 seconds.")
-        return 3
-    out(f"To flash: {len(waiting)} in the boot loader, {len(ports)} running.")
-    if args.dry_run:
-        for x in [*waiting, *ports]:
-            out(f"would flash {x.serial}")
-        return 0
+    say = _to_stderr if args.json else out
     results: list[flash.Outcome] = []
-    jobs: list[Any] = [*waiting, *ports]
+    if not args.dry_run:
+        _release(600)
+    try:
+        ports, waiting, foreign = flash.targets(args.on, args.all)
+        jobs: list[Any] = [*waiting, *ports]
+        say(f"Image: {image}, {image.stat().st_size} bytes, build {build}")
+        for f in foreign:
+            say(f"Left alone: {f.serial} at {f.path} is in a boot loader, but it is not a Beacon.")
+        if not jobs:
+            say("No Beacon found.\n  A new board: plug it in, it starts its boot loader by itself.")
+            say("  A board that hangs: hold the touch key while you plug it in, for 5 seconds.")
+            return 3
+        say(f"To flash: {len(waiting)} in the boot loader, {len(ports)} running.")
+        if args.dry_run:
+            for x in jobs:
+                say(f"would flash {x.serial}")
+            return 0
+        _flash_all(image, build, jobs, results, say)
+    finally:
+        if not args.dry_run:
+            _release(0)
+    if args.json:
+        out(json.dumps([r.__dict__ for r in results]))
+    else:
+        out()
+        out(f"{'BOARD':<26} RESULT")
+        for r in results:
+            out(f"{r.serial:<26} {'' if r.ok else 'FAILED: '}{r.text}")
+        if any(r.first for r in results):
+            out('\nNow unplug every board marked "written and read back" and plug it in again.')
+            out("A new chip starts its firmware only after that. Each one shows its six colours once:")
+            out("tip red, green, blue, then side red, green, blue. A missing colour is a bad solder joint.")
+    return 0 if all(r.ok for r in results) else 1
+
+
+def _to_stderr(text: str = "") -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
+def _release(seconds: int) -> None:
+    """The daemon lets go of the ports, or takes them back."""
+    from . import ipc
+
+    if c := ipc.connect():
+        c.call({"op": "release", "seconds": seconds})
+        c.close()
+
+
+def _flash_all(image: Path, build: str, jobs: list[Any], results: list[Any], print_line: Any) -> None:
+    from . import flash
+
     for i, job in enumerate(jobs, 1):
         tag = f"[{i}/{len(jobs)}] {job.serial}"
 
         def say(text: str, tag: str = tag) -> None:
-            out(f"{tag}: {text}")
+            print_line(f"{tag}: {text}")
 
         try:
             loader = job
@@ -280,18 +312,6 @@ def cmd_flash(args: argparse.Namespace) -> int:
         except BeaconError as e:
             results.append(flash.Outcome(job.serial, False, str(e)))
         say(results[-1].text)
-    if args.json:
-        out(json.dumps([r.__dict__ for r in results]))
-    else:
-        out()
-        out(f"{'BOARD':<26} RESULT")
-        for r in results:
-            out(f"{r.serial:<26} {'' if r.ok else 'FAILED: '}{r.text}")
-        if any(r.first for r in results):
-            out('\nNow unplug every board marked "written and read back" and plug it in again.')
-            out("A new chip starts its firmware only after that. Each one shows its six colours once:")
-            out("tip red, green, blue, then side red, green, blue. A missing colour is a bad solder joint.")
-    return 0 if all(r.ok for r in results) else 1
 
 
 def _running(usb_path: str, build: str) -> str | None:
@@ -432,10 +452,9 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--count", type=int, default=15)
     q.add_argument("--headless", action="store_true", help="draw nothing")
     q.add_argument("--seconds", type=float, help="end after this time")
-    with contextlib.suppress(ImportError):
-        from . import cli_more
+    from . import cli_more
 
-        cli_more.add(add, where, write)
+    cli_more.register(add, where, write)
     return p
 
 

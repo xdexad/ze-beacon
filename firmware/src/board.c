@@ -90,6 +90,11 @@ void board_clocks_init(void) {
   (void) RCC->APBENR2;
   // the CRS trims HSIUSB48 to the USB start of frame (reset value of CRS_CFGR: SYNC = USB SOF, 1 kHz)
   CRS->CR |= CRS_CR_AUTOTRIMEN | CRS_CR_CEN;
+  // Run from HSIUSB48 as well: trimmed by the computer's frames, all boards on it keep the same time. HSI alone was
+  // measured 0.4 % off, a quarter of a second in a minute. If the switch fails, HSI stays.
+  RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_1;
+  WAIT_WHILE((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_1);
+  if ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_1) RCC->CFGR &= ~RCC_CFGR_SW;
   SystemCoreClock = 48000000u;
   SysTick_Config(48000u);
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -25,6 +26,11 @@ class Result:
 def clock_ms() -> float:
     """The common clock of all scenes. It is the wall clock, so two computers in step give lamps in step."""
     return time.time() * 1000
+
+
+def _natural(name: str) -> list[tuple[int, int, str]]:
+    """tree-2 before tree-10."""
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", name) if p]
 
 
 class Fleet:
@@ -86,7 +92,9 @@ class Fleet:
         place = {s: i for i, s in enumerate(self.order)}
         with self._lock:
             boards = [b for b in self._boards.values() if not b.gone]
-        return sorted(boards, key=lambda b: (place.get(b.serial, len(place)), b.port.simulated, b.label, b.serial))
+        return sorted(
+            boards, key=lambda b: (place.get(b.serial, len(place)), b.port.simulated, _natural(b.label), b.serial)
+        )
 
     # -- addressing ---------------------------------------------------------------------------------------------------
     def select(self, on: str | None = None) -> list[Beacon]:

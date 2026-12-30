@@ -168,6 +168,12 @@ class Service:
         self.fleet.groups = config.groups()
         return {"groups": self.fleet.groups}
 
+    def op_hold(self, request: Request) -> Request:
+        return self.report(self.fleet.send(request.get("on"), "events on"))
+
+    def op_unhold(self, request: Request) -> Request:
+        return self.report(self.fleet.send(None, "clear"))
+
     def op_touches(self, request: Request) -> Request:
         """Wait for the next events. "after" is the cursor of the reply before; the first call gives a fresh one."""
         end = time.monotonic() + min(float(request.get("wait", 10)), 30)
