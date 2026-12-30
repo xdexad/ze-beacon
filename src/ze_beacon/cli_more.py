@@ -322,6 +322,25 @@ def cmd_ui(args: argparse.Namespace) -> int:
     return App.start()
 
 
+# ---------------------------------------------------------------- programs that draw
+def cmd_music(args: argparse.Namespace) -> int:
+    from . import music
+
+    return music.run(args.mode, args.on, args.stdin, args.seconds, args.quiet)
+
+
+def cmd_play(args: argparse.Namespace) -> int:
+    from . import play
+
+    if args.script is None:
+        print("The examples, in " + str(play.examples()))
+        for p in sorted(play.examples().glob("*.*")):
+            first = p.read_text(encoding="utf-8").partition("\n")[0].lstrip('#-" ').rstrip('" ')
+            print(f"  {p.name:<16} {first}")
+        return 0
+    return play.run(args.script, args.on, args.seconds, args.quiet)
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     from . import doctor
 
@@ -376,6 +395,13 @@ def register(add: Any, where: argparse.ArgumentParser, write: argparse.ArgumentP
     q = add("autostart", cmd_autostart, "start the daemon at login: beacon autostart install", write)
     q.add_argument("action", choices=("install", "uninstall"))
     q.add_argument("--yes", action="store_true", help="do not ask")
+    q = add("music", cmd_music, "the lamps follow what the computer plays", where)
+    q.add_argument("--mode", choices=("pulse", "vu", "spectrum", "wave"), default="pulse")
+    q.add_argument("--stdin", action="store_true", help="samples from standard input: s16le, mono, 22050 Hz")
+    q.add_argument("--seconds", type=float, help="end after this time")
+    q = add("play", cmd_play, "run a script of your own, .py or .lua; without a name: list the examples", where)
+    q.add_argument("script", nargs="?", metavar="SCRIPT", help="a file or the name of an example")
+    q.add_argument("--seconds", type=float, help="end after this time")
     add("doctor", cmd_doctor, "look for what is wrong: permissions, ports, hubs, versions")
 
 

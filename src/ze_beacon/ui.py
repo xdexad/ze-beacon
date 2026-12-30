@@ -16,10 +16,10 @@ from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, Label, OptionList, RichLog, Static, TabbedContent, TabPane
 
-from . import ipc, proto
+from . import proto
 from .errors import BeaconError
+from .link import Link
 from .rules import EXAMPLE, Rules
-from .service import raise_error
 
 EMPTY = """[b]No lamp yet.[/b]
 
@@ -31,49 +31,6 @@ Plugged in and still nothing? Run [b]beacon doctor[/b] in another terminal."""
 CELL = 15
 FIELDS = ("color", "color2", "speed", "level")
 HINTS = {"color": "gold, #f80", "color2": "", "speed": "100", "level": "100"}
-
-
-class Link:
-    """The daemon, or one of our own when none runs. Then hooks and rules work as long as this window is open."""
-
-    def __init__(self) -> None:
-        self._own: Any = None
-        self._server: Any = None
-        self._local = threading.local()
-        if (c := ipc.connect()) is None:
-            from .daemon import Daemon
-
-            self._own = Daemon().start()
-            self._server = ipc.Server(self._own.handle)
-        else:
-            c.close()
-
-    @property
-    def own(self) -> bool:
-        return self._own is not None
-
-    def call(self, op: str, **request: Any) -> dict[str, Any]:
-        message = {"op": op, **request}
-        if self._own:
-            reply = self._own.handle(message)
-        else:
-            client = getattr(self._local, "client", None) or ipc.connect()
-            if client is None:
-                raise BeaconError("the daemon has gone")
-            self._local.client = client
-            try:
-                reply = client.call(message)
-            except BeaconError:
-                self._local.client = None
-                raise
-        if not reply.get("ok"):
-            raise_error(reply)
-        return reply
-
-    def close(self) -> None:
-        if self._server:
-            self._server.close()
-            self._own.close()
 
 
 def screen_color(rrggbb: str) -> str:

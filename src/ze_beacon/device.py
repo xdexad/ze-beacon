@@ -9,6 +9,7 @@ import os
 import queue
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -78,6 +79,7 @@ class Beacon:
         self._lock = threading.Lock()
         self._replies: queue.SimpleQueue[str | None] = queue.SimpleQueue()
         self._closing = False
+        self._expect: deque[bool] = deque()  # for each answer on its way: does somebody wait for it?
         self._stale = 0  # answers that came too late and still have to be skipped
         self._tokens = itertools.count(1)
         self.gone = False
@@ -105,6 +107,7 @@ class Beacon:
 
     def _sync(self) -> None:
         """Skip whatever is still in the pipe: ask until our own token comes back."""
+        self._expect.clear()
         token = f"s{time.monotonic_ns() % 10**9}"
         self._write(f"\nping {token}")
         end = time.monotonic() + self.timeout
@@ -139,7 +142,7 @@ class Beacon:
                     if line.startswith("!"):
                         if self.on_event:
                             self.on_event(self, line[1:])
-                    elif line:
+                    elif line and (not self._expect or self._expect.popleft()):
                         self._replies.put(line)
                 buffer = buffer[-1024:]
         except (serial.SerialException, OSError, TypeError, ValueError):
@@ -177,12 +180,27 @@ class Beacon:
             if self._stale:
                 self._sync()
                 self._stale = 0
+            self._expect.append(True)
             self._write(line)
             reply = self._next(timeout or self.timeout)
             if reply is None:
                 self._stale += 1
                 raise Timeout(f"{self.port.path}: no answer to {line!r}")
         return parse_reply(reply, line)
+
+    def post(self, line: str) -> bool:
+        """Send without waiting for the answer, for pictures that follow each other quickly. False: left out, because the board
+        is busy or behind."""
+        if self.gone or self._stale or len(self._expect) > 4 or not self._lock.acquire(blocking=False):
+            return False
+        try:
+            self._expect.append(False)
+            self._write(line)
+        except BeaconError:
+            return False
+        finally:
+            self._lock.release()
+        return True
 
     # -- comfort ------------------------------------------------------------------------------------------------------
     def status(self) -> dict[str, str]:

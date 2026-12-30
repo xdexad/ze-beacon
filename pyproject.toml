@@ -16,7 +16,9 @@ ui = ["textual>=1.0"]
 notify = ["jeepney>=0.8; sys_platform == 'linux'"]
 mqtt = ["paho-mqtt>=2.0"]
 lua = ["lupa>=2.0"]
-all = ["ze-beacon[ui,notify,mqtt,lua]"]
+music = ["numpy>=1.24"]
+secrets = ["keyring>=24"]
+all = ["ze-beacon[ui,notify,mqtt,lua,music,secrets]"]
 dev = ["ze-beacon[all]", "pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
@@ -28,6 +30,7 @@ packages = ["src/ze_beacon"]
 [tool.hatch.build.targets.wheel.force-include]
 "firmware/core" = "ze_beacon/_firmware/core"
 "firmware/host" = "ze_beacon/_firmware/host"
+"examples" = "ze_beacon/_examples"
 
 [tool.ruff]
 line-length = 120
@@ -40,3 +43,4 @@ ignore = ["RUF001", "RUF002", "RUF003", "SIM105", "SIM115", "RUF012", "RUF005", 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+timeout = 60

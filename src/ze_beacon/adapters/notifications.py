@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from typing import Any
 
 from . import Adapter, Broken
@@ -63,6 +64,7 @@ class Listener(Adapter):
         with open_dbus_connection("SESSION") as connection:
             connection.send_and_get_reply(new_method_call(bus, "BecomeMonitor", "asu", (rules, 0)))
             self.status = "listening"
+            last: tuple[object, float] = (None, 0.0)
             while not self.stop.is_set():
                 try:
                     message = connection.receive(timeout=5)
@@ -74,5 +76,9 @@ class Listener(Adapter):
                 event = event_of(
                     fields.get(HeaderFields.interface, ""), fields.get(HeaderFields.member, ""), message.body
                 )
+                now = time.monotonic()
+                if (event, now - last[1] < 0.3) == (last[0], True):
+                    continue  # GNOME hands a notification on over the same bus: it comes by twice
+                last = (event, now)
                 if event and not (self.settings.get("follow_desktop", True) and desktop_is_quiet()):
                     self.daemon.event(event)

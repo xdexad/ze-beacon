@@ -23,7 +23,7 @@ from .errors import BeaconError, UsageError
 from .fleet import MOVING, Fleet, Result, check_line, spread
 from .rules import DEFAULT_FOR, Rule, Rules
 from .service import Request, Service
-from .sources import Book, Source
+from .sources import PRIORITY, Book, Source
 
 log = logging.getLogger("beacon")
 
@@ -68,6 +68,9 @@ class Daemon(Service):
         self.looks: dict[str, Look] = {}  # by serial; kept while a board is away
         self.live: dict[str, str] = {}  # serial -> who draws it by itself (a show, music, a script)
         self.shows: dict[str, threading.Event] = {}
+        self.soft: set[str] = set()  # shows that let urgent states through
+        self.urgent: set[str] = set()  # serials where one does so now
+        self._drawn: dict[str, float] = {}
         self.adapters: dict[str, Any] = {}  # notifications, webhook, ...: things with close()
         self.on_touch: list[Callable[[Beacon, str], bool]] = []
         self.helpers: dict[str, set[str]] = {}
@@ -137,6 +140,7 @@ class Daemon(Service):
             here = {b.serial for b in self.fleet.boards}
             for serial in [s for s in self.lamps if s not in here]:
                 log.info("gone: %s", self.lamps[serial].beacon.label)
+                self.urgent.discard(serial)
                 del self.lamps[serial]
                 self._dirty = True
             for b in new:
@@ -178,9 +182,15 @@ class Daemon(Service):
                 out.update(spread([x for x in boards if self.looks.get(x.serial) is look], look.line))
             elif not look.moving:
                 out[b.serial] = look.line
+        urgent = set()
         for serial, source in self.assign(boards).items():
             out[serial] = self.source_line(source)
-        return {s: line for s, line in out.items() if s not in self.live and s not in self.dark}
+            if source.rank[0] >= PRIORITY["notice"] and self.live.get(serial) in self.soft:
+                urgent.add(serial)
+        for serial in self.urgent - urgent:
+            self.lamps[serial].sent = ""  # back to the program, and whatever comes after it is new
+        self.urgent = urgent
+        return {s: line for s, line in out.items() if (s not in self.live or s in urgent) and s not in self.dark}
 
     def _dim(self, lamp: Lamp, quiet: bool) -> None:
         """Quiet hours: less light, except for a show that somebody has started."""
@@ -259,7 +269,7 @@ class Daemon(Service):
             if hook(beacon, gesture):
                 return
         with self._lock:
-            if beacon.serial in self.live:
+            if beacon.serial in self.live and beacon.serial not in self.urgent:
                 return
             source = self.assign(self.fleet.boards).get(beacon.serial)
             if gesture == "tap" and source and source.state != "idle":
@@ -325,6 +335,8 @@ class Daemon(Service):
         with self._lock:
             if self.shows.get(name) is stop:
                 del self.shows[name]
+                self.soft.discard(name)
+                self._drawn.pop(name, None)
                 for s in [s for s, who in self.live.items() if who == name]:
                     del self.live[s]
                     if s in self.lamps:
@@ -354,6 +366,41 @@ class Daemon(Service):
                 job[0].command(job[1])
 
         self.fleet._parallel(one, jobs)
+
+    # -- programs in other processes that draw: music, scripts, games ---------------------------------------------------
+    def op_take(self, request: Request) -> Request:
+        """The lamps belong to the program until it says "stop", or draws nothing for two seconds."""
+        name = str(request["name"])[:60]
+        boards = self.fleet.select(request.get("on"))
+        self._drawn[name] = time.monotonic() + 3  # time to begin
+
+        def watch(_: list[str], stop: threading.Event) -> None:
+            while not stop.wait(0.5) and time.monotonic() - self._drawn.get(name, 0) < 2:
+                pass
+
+        with self._lock:
+            for who in {self.live[b.serial] for b in boards if b.serial in self.live} - {name}:
+                self.end_show(who)
+            self.begin_show(name, watch, request.get("on"))
+            if request.get("soft"):
+                self.soft.add(name)
+        self._drawn[name] = time.monotonic() + 3
+        return {"lamps": [{"serial": b.serial, "name": b.label} for b in boards]}
+
+    def op_draw(self, request: Request) -> Request:
+        name = request["name"]
+        with self._lock:
+            ours = {s for s, who in self.live.items() if who == name}
+            if ours:
+                self._drawn[name] = max(self._drawn.get(name, 0), time.monotonic())
+            jobs = []
+            for serial, line in request["lines"].items():
+                lamp = self.lamps.get(serial)
+                if serial in ours and lamp and serial not in self.urgent:
+                    jobs.append((lamp.beacon, check_line(line)))
+        for beacon, line in jobs:
+            beacon.post(line)  # a slow lamp loses pictures, it does not hold up the others
+        return {"ours": len(ours)}
 
     # -- requests -----------------------------------------------------------------------------------------------------
     def op_version(self, _: Request) -> Request:
