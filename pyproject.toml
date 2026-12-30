@@ -20,7 +20,7 @@ all = ["ze-beacon[ui,notify,mqtt,lua]"]
 dev = ["ze-beacon[all]", "pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
-beacon = "ze_beacon.cli:main"
+beacon = "ze_beacon.entry:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ze_beacon"]

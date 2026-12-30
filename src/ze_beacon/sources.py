@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import sys
 import time
 from dataclasses import dataclass, field
 
@@ -22,6 +24,8 @@ class Source:
     window: str = ""  # what a tap brings to the front
     kind: str = "other"  # claude, run, ci, ...
     acknowledged: bool = False
+    pid: int = 0  # the program behind it; when it has ended, so has the state
+    by: str = ""  # the helper that asked, when the state is "waiting"
     look: str = ""  # a protocol line instead of the state's own look (rules)
     first: float = field(default_factory=time.monotonic)  # for a stable order
 
@@ -50,7 +54,7 @@ class Book:
         s = Source(name, state, now, now + ttl)
         if old:
             s.first = old.first
-            s.on, s.project, s.window, s.kind, s.n = old.on, old.project, old.window, old.kind, old.n
+            s.on, s.project, s.window, s.kind, s.n, s.pid = old.on, old.project, old.window, old.kind, old.n, old.pid
             if old.state == state:  # a refresh: the picture and an acknowledgement stay
                 s.since, s.acknowledged, s.look = old.since, old.acknowledged, old.look
         for key, value in more.items():
@@ -68,9 +72,28 @@ class Book:
             del self.sources[k]
         return bool(old)
 
+    def bury(self) -> bool:
+        """Forget the states of programs that have ended without a word. A result stays to be seen."""
+        dead = [k for k, s in self.sources.items() if s.pid and s.state not in ("done", "error") and not alive(s.pid)]
+        for k in dead:
+            del self.sources[k]
+        return bool(dead)
+
     def next_expiry(self) -> float | None:
         return min((s.expires for s in self.sources.values()), default=None)
 
     @staticmethod
     def worst(sources: list[Source]) -> Source | None:
         return max(sources, key=lambda s: s.rank, default=None)
+
+
+def alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        return True  # os.kill would end it there
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True

@@ -171,6 +171,72 @@ def cmd_stop(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- states held by commands
+def cmd_run(args: argparse.Namespace) -> int:
+    from . import jobs
+
+    argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+    return jobs.run(argv, args.on, args)
+
+
+def cmd_timer(args: argparse.Namespace) -> int:
+    from . import jobs
+
+    return jobs.timer(args.time, args.on, args)
+
+
+def cmd_event(args: argparse.Namespace) -> int:
+    with _session(args) as s:
+        s.call("state", source=args.source, state=args.state, ttl=args.ttl, n=args.n, on=args.on, kind="event")
+    return 0
+
+
+def cmd_progress(args: argparse.Namespace) -> int:
+    if not 0 <= args.percent <= 100:
+        raise UsageError("progress is 0 to 100")
+    with _session(args) as s:
+        s.call(
+            "state",
+            source=args.source,
+            state="working",
+            ttl=args.ttl,
+            on=args.on,
+            look=f"scene progress n={args.percent}",
+        )
+    return 0
+
+
+def cmd_celebrate(args: argparse.Namespace) -> int:
+    with _session(args) as s:
+        s.call(
+            "state", source="celebrate", state="notice", ttl=args.seconds, on=args.on, look="scene fireworks speed=130"
+        )
+    return 0
+
+
+# ---------------------------------------------------------------- agents
+def cmd_hook(args: argparse.Namespace) -> int:
+    from . import hook_install
+
+    if args.agent != "claude":
+        raise UsageError("only 'claude' has an adapter. For other tools: beacon event --source NAME --state STATE")
+    if args.action == "claude":
+        raise UsageError("beacon hook install claude, or beacon hook uninstall claude")
+    path = hook_install.settings_path(args.project)
+    return hook_install.change(path, args.action == "install", args.yes, args.dry_run)
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from . import mcp
+
+    def call(request: dict[str, Any]) -> dict[str, Any]:
+        with _session(args) as s:  # a new look each time: the daemon may come and go
+            return s.call(request.pop("op"), **request)
+
+    mcp.Server(call).serve()
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     from . import doctor
 
@@ -194,6 +260,27 @@ def register(add: Any, where: argparse.ArgumentParser, write: argparse.ArgumentP
     q.add_argument("--rehearse", action="store_true", help="everything in one minute")
     q = add("stop", cmd_stop, "stop a running show")
     q.add_argument("show", nargs="?")
+    q = add("run", cmd_run, "show working, then done or error: beacon run -- make test", where)
+    q.add_argument("argv", nargs=argparse.REMAINDER, metavar="-- COMMAND")
+    q = add("timer", cmd_timer, "the colour drains, a soft signal at the end: beacon timer 25m", where)
+    q.add_argument("time")
+    q = add("event", cmd_event, "say a state for any tool: beacon event --source build --state error --ttl 600", where)
+    q.add_argument("--source", required=True)
+    q.add_argument("--state", required=True, help="idle working waiting done error busy notice, or gone")
+    q.add_argument("--ttl", type=int, default=30, metavar="S")
+    q.add_argument("--n", type=int, help="helpers at work")
+    q = add("progress", cmd_progress, "a long job: tip from blue to green: beacon progress 42", where)
+    q.add_argument("percent", type=int)
+    q.add_argument("--source", default="progress")
+    q.add_argument("--ttl", type=int, default=600, metavar="S")
+    q = add("celebrate", cmd_celebrate, "fireworks for a release, a merged pull request, a birthday", where)
+    q.add_argument("--seconds", type=int, default=20)
+    q = add("hook", cmd_hook, "agents: beacon hook install claude, beacon hook uninstall claude", write)
+    q.add_argument("action", choices=("install", "uninstall", "claude"))
+    q.add_argument("agent", nargs="?", default="claude")
+    q.add_argument("--project", metavar="DIR", help="only for this project, not for all")
+    q.add_argument("--yes", action="store_true", help="do not ask")
+    add("mcp", cmd_mcp, "MCP server on standard input and output, for agents")
     add("doctor", cmd_doctor, "look for what is wrong: permissions, ports, hubs, versions")
 
 

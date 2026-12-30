@@ -114,7 +114,10 @@ class Service:
 
     def op_state(self, request: Request) -> Request:
         ttl = int(request.get("ttl") or 30)
-        line = f"state {request['state']}" + proto.params({"n": request.get("n") or None}) + f" ttl={ttl}"
+        if request["state"] in (None, "", "gone"):
+            return self.report(self.fleet.send(request.get("on"), "clear"))
+        line = request.get("look") or f"state {request['state']}" + proto.params({"n": request.get("n") or None})
+        line = check_line(f"{line} ttl={ttl}")
         return self.report(self.fleet.send(request.get("on"), line))
 
     def op_save(self, request: Request) -> Request:

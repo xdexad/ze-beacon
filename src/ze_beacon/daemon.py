@@ -62,6 +62,8 @@ class Daemon(Service):
         self.shows: dict[str, threading.Event] = {}
         self.extras: list[Any] = []  # notifications, webhook, ...: things with close()
         self.on_touch: list[Callable[[Beacon, str], bool]] = []
+        self.helpers: dict[str, set[str]] = {}
+        self._heard: dict[str, float] = {}
         self._lock = threading.RLock()
         self._work = threading.Condition(self._lock)
         self._dirty = True
@@ -87,6 +89,8 @@ class Daemon(Service):
             now = time.monotonic()
             try:
                 if now >= next_ports:
+                    with self._lock:
+                        self.book.bury()
                     self._ports(now)
                     next_ports = now + PORTS
                 self._apply()
@@ -337,9 +341,29 @@ class Daemon(Service):
 
     def op_state(self, request: Request) -> Request:
         name = str(request.get("source") or "cli")[:120]
+        look = request.get("look")
+        if look is not None:
+            _check_look(look)
         with self._lock:
-            if request.get("state") in (None, "", "gone"):
+            old = self.book.sources.get(name)
+            if (at := request.get("at")) is not None:  # events in the background may overtake each other
+                if float(at) < self._heard.get(name, 0):
+                    return {"results": []}
+                self._heard[name] = float(at)
+                if len(self._heard) > 500:
+                    self._heard = dict(sorted(self._heard.items(), key=lambda x: x[1])[-250:])
+            helpers = self._helpers(name, request)
+            if helpers is not None:
+                request = {**request, "n": helpers}
+            if old and old.state == request.get("unless") and old.by != request.get("by"):
+                return {"results": []}
+            state = request.get("state")
+            if state is None and "helper" in request:  # a helper came or went, the session itself says nothing new
+                if old:
+                    old.n = helpers or 0
+            elif state in (None, "", "gone"):
                 self.book.drop(name)
+                self.helpers.pop(name, None)
             else:
                 self.book.put(
                     name,
@@ -350,9 +374,26 @@ class Daemon(Service):
                     project=request.get("project"),
                     window=request.get("window"),
                     kind=request.get("kind"),
+                    look=look,
+                    by=request.get("by"),
+                    pid=_pid(request.get("pid")),
                 )
         self.poke()
         return {"results": []}
+
+    def _helpers(self, name: str, request: Request) -> int | None:
+        """How many helpers a session has, by their ids: an event may be lost or come twice."""
+        what = request.get("helpers")
+        if what is None:
+            return None
+        ids = self.helpers.setdefault(name, set())
+        if what == "add":
+            ids.add(request["helper"])
+        elif what == "remove":
+            ids.discard(request["helper"])
+        else:
+            ids.clear()
+        return len(ids)
 
     def op_sources(self, _: Request) -> Request:
         now = time.monotonic()
@@ -463,6 +504,16 @@ class Daemon(Service):
             shown = self.assign(self.fleet.boards)
             self.fleet.each([b for b in self.fleet.boards if b.serial in shown], lambda b: b.command("clear"))
         self.fleet.close()
+
+
+def _pid(value: object) -> int | None:
+    return value if isinstance(value, int) and value > 1 else None
+
+
+def _check_look(look: object) -> None:
+    if not isinstance(look, str) or look.split(" ")[0] not in ("scene", "state", "rgb"):
+        raise UsageError("a look is a line that begins with scene, state or rgb")
+    check_line(look)
 
 
 def run(verbose: bool = False, on_ready: Callable[[Daemon], None] | None = None) -> int:
