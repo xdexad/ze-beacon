@@ -9,7 +9,7 @@ import pytest
 from ze_beacon.proto import fields
 from ze_beacon.sim import LIGHT_MAX, TOUCH_FINGER, TOUCH_IDLE, SimBoard
 
-FESTIVE = "garland classic tree snow candle champagne fireworks aurora".split()
+FESTIVE = ["garland", "classic", "tree", "snow", "candle", "champagne", "fireworks", "aurora"]
 
 
 def names(board, what):
@@ -268,8 +268,9 @@ def worst_flashes(track):
     return max(red, green, blue)
 
 
-SCENES = FESTIVE + "ocean sunrise rain embers heartbeat rainbow solid breathe pulse wave chase progress morse".split()
-STATES = "idle working waiting done error busy notice".split()
+OTHERS = "ocean sunrise rain embers heartbeat rainbow solid breathe pulse wave chase progress morse"
+SCENES = [*FESTIVE, *OTHERS.split()]
+STATES = ["idle", "working", "waiting", "done", "error", "busy", "notice"]
 
 
 def test_the_lists_are_complete(board):

@@ -71,8 +71,8 @@ def parse_loaders(text: str) -> list[Loader]:
 
 
 def loaders() -> list[Loader]:
-    done = subprocess.run([dfu_util(), "-l"], capture_output=True, text=True)
-    if "Cannot open DFU device" in done.stderr + done.stdout and not LINE.search(done.stdout):
+    done = subprocess.run([dfu_util(), "-d", DFU_ID, "-l"], capture_output=True, text=True)
+    if f"Cannot open DFU device {DFU_ID}" in done.stderr + done.stdout and not LINE.search(done.stdout):
         raise BeaconError("a boot loader is there, but this user may not open it. Run: beacon doctor")
     return parse_loaders(done.stdout)
 

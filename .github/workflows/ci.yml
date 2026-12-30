@@ -1,0 +1,50 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - uses: actions/cache@v4
+        with:
+          path: firmware/deps/*.tar.gz
+          key: deps-${{ hashFiles('firmware/fetch_deps.sh') }}
+      - run: sh firmware/fetch_deps.sh
+      - run: make -C firmware -j4
+      - name: The image is reproducible
+        run: |
+          cp -r firmware /tmp/again && make -C /tmp/again clean && make -C /tmp/again -j4
+          cmp firmware/build/ze_beacon.bin /tmp/again/build/ze_beacon.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ze_beacon-firmware
+          path: |
+            firmware/build/ze_beacon.bin
+            firmware/build/ze_beacon.elf
+  software:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e '.[dev]'
+      - run: ruff check src tests
+      - run: ruff format --check src tests
+      - run: pytest
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cppcheck
+      - run: cppcheck --enable=warning,portability,performance --error-exitcode=1 --inline-suppr --suppress=missingIncludeSystem -Ifirmware/core firmware/core
+      - name: Core with sanitizers
+        run: sh firmware/tests/run.sh
