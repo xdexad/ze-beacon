@@ -107,6 +107,10 @@ def _parse(number: int, raw: Any) -> Rule:
     return Rule(number, wants, state, look, on, lasts, bool(show.get("nothing")), bool(raw.get("always")))
 
 
+def usual_rule(show: dict[str, Any]) -> Rule:
+    return _parse(0, {"when": {"source": "*"}, "show": show})
+
+
 @dataclass(frozen=True)
 class Quiet:
     begin: dt.time

@@ -21,7 +21,7 @@ from . import __version__, config, ipc, proto
 from .device import Beacon
 from .errors import BeaconError, UsageError
 from .fleet import MOVING, Fleet, Result, check_line, spread
-from .rules import DEFAULT_FOR, Rule, Rules
+from .rules import DEFAULT_FOR, Rule, Rules, usual_rule
 from .service import Request, Service
 from .sources import PRIORITY, Book, Source
 
@@ -315,6 +315,7 @@ class Daemon(Service):
         self.end_show(name)
         stop = threading.Event()
         with self._lock:
+            dark = [b for b in self.fleet.boards if b.serial in serials and b.serial in self.dark]
             self.dark.difference_update(serials)
             for s in serials:
                 self.live[s] = name
@@ -322,11 +323,16 @@ class Daemon(Service):
 
         def body() -> None:
             try:
+                self.fleet.each(dark, lambda b: b.command("on"))
                 run(serials, stop)
             except Exception:
                 log.exception("show %s", name)
             finally:
                 self._show_over(name, stop)
+                if name not in self.shows:  # what was dark before is dark again, unless something else shines now
+                    with self._lock:
+                        again = [b for b in dark if b.serial not in self.live and b.serial not in self.looks]
+                    self._switch(again, False)
 
         threading.Thread(target=body, name=f"show {name}", daemon=True).start()
         return serials
@@ -502,9 +508,12 @@ class Daemon(Service):
         """Nobody wants to be called now: quiet hours or "do not disturb"."""
         return time.time() < self.dnd_until or self.rules.quiet_now()
 
-    def event(self, event: Request) -> Rule | None:
-        """Something happened: a notification, a call of the webhook, a mail. A rule says whether a lamp shows it."""
+    def event(self, event: Request, usual: Request | None = None) -> Rule | None:
+        """Something happened: a notification, a call of the webhook, a mail. A rule says whether a lamp shows it; without
+        one that fits it is "usual", the look an adapter brings along."""
         rule = self.rules.find(event)
+        if rule is None and usual:
+            rule = usual_rule(usual)
         held = bool(rule and not rule.always and self.quiet())
         self.seen.append(
             {"at": time.time(), "event": event, "rule": rule.number if rule else None, "quiet": held, "id": next(_ids)}

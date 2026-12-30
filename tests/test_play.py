@@ -76,6 +76,17 @@ def test_a_hand_on_the_switch_wins(served):
         until(lambda: shows(rack, 1)["scene"] == "ocean", why="ocean")
 
 
+def test_a_dark_lamp_plays_and_is_dark_again(served):
+    rack, d = served
+    d.handle({"op": "show", "line": "off", "on": "sim-1"})
+    with Link() as link:
+        stage = Stage(link, "test", None)
+        until(lambda: stage.draw([((0, 1, 0), (0, 1, 0))] * 3) and shows(rack, 1)["on"] == "1", why="on")
+        stage.leave()
+        until(lambda: shows(rack, 1)["on"] == "0", why="off again")
+        assert shows(rack, 2)["on"] == "1"
+
+
 def test_a_program_that_dies_gives_the_lamps_back(served):
     _, d = served
     with Link() as link:

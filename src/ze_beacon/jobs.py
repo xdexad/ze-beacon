@@ -52,6 +52,13 @@ class Holder:
         if not self._end:
             self._call(self._request)
 
+    def dnd(self, length: int) -> None:
+        with self._lock:
+            try:
+                self._session.call("dnd", seconds=length)
+            except BeaconError:
+                pass  # no daemon
+
     def finish(self, state: str | None, ttl: int = 300, **more: Any) -> None:
         self._end = True
         self._wake.set()
@@ -102,4 +109,30 @@ def timer(text: str, on: str | None, args: Any) -> int:
     holder.finish("notice", 30, look="state notice color=ffb020")
     if not args.quiet:
         print(f"{text} are over")
+    return 0
+
+
+def focus(work: str, rest: str, rounds: int, on: str | None, args: Any) -> int:
+    """Red while you do not want to be disturbed, green while you rest. Desktop and chat events are held back during work."""
+    parts = [(seconds(work), "ff1408"), (seconds(rest), "10d030")]
+    holder = Holder(f"focus:{os.getpid()}", on, args)
+    try:
+        for turn in range(1, rounds + 1):
+            for (length, color), name in zip(parts, ("work", "rest"), strict=True):
+                if name == "rest" and turn == rounds:
+                    break
+                if not args.quiet:
+                    print(f"{time.strftime('%H:%M')}  round {turn} of {rounds}: {name}", flush=True)
+                holder.dnd(length if name == "work" else 0)
+                end = time.monotonic() + length
+                while (left := end - time.monotonic()) > 0:
+                    level = 25 + round(45 * left / length)
+                    holder.hold("busy", look=f"scene solid color={color} level={level}")
+                    time.sleep(min(left, max(length / 45, 0.5)))
+    except KeyboardInterrupt:
+        holder.dnd(0)
+        holder.finish(None)
+        return 130
+    holder.dnd(0)
+    holder.finish("done", 60)
     return 0

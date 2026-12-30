@@ -6,8 +6,11 @@ daemon by event() and op_state(). Nothing here keeps, logs or forwards the text 
 from __future__ import annotations
 
 import importlib
+import json
 import logging
 import threading
+import urllib.error
+import urllib.request
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -16,7 +19,22 @@ if TYPE_CHECKING:
 log = logging.getLogger("beacon.adapters")
 
 # section of config.toml -> module here
-KNOWN = {"notifications": "notifications"}
+KNOWN = {
+    "notifications": "notifications",
+    "webhook": "webhook",
+    "laptop": "laptop",
+    "onair": "onair",
+    "watch": "watch",
+    "github": "github",
+    "calendar": "calendar",
+    "program": "program",
+    "telegram": "telegram",
+    "matrix": "matrix",
+    "slack": "slack",
+    "discord": "discord",
+    "imap": "mail",
+    "mqtt": "mqtt",
+}
 
 
 class Adapter:
@@ -24,7 +42,7 @@ class Adapter:
 
     name = "adapter"
 
-    def __init__(self, daemon: Daemon, settings: dict[str, Any]) -> None:
+    def __init__(self, daemon: Daemon, settings: Any) -> None:
         self.daemon = daemon
         self.settings = settings
         self.status = "starting"
@@ -64,11 +82,37 @@ class Broken(Exception):
     """The text is for the user."""
 
 
-def wanted(daemon: Daemon) -> dict[str, dict[str, Any]]:
-    out = {}
+def secret(name: str, settings: dict[str, Any]) -> str:
+    """The token of an adapter. One in config.toml is refused: that file gets copied, shown and committed."""
+    from .. import secret as store
+
+    if any(k in settings for k in ("token", "password", "secret")):
+        raise Broken(f"no token belongs into config.toml. Take it out and run: beacon secret set {name}")
+    if value := store.get(name):
+        return value
+    raise Broken(f"no token. Run: beacon secret set {name}, or set {store.variable(name)}")
+
+
+def fetch(url: str, headers: dict[str, str] | None = None, body: Any = None, timeout: float = 30) -> Any:
+    """JSON over HTTPS. A refused token ends the adapter; no error text carries the address, a token may be in it."""
+    data = json.dumps(body).encode() if body is not None else None
+    head = {"User-Agent": "ze-beacon", "Content-Type": "application/json", **(headers or {})}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data, head), timeout=timeout) as r:
+            return json.loads(r.read(20_000_000))
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 404):
+            raise Broken(f"the server refuses the token (HTTP {e.code})") from None
+        raise ConnectionError(f"HTTP {e.code}") from None
+    except urllib.error.URLError:
+        raise ConnectionError("not reachable") from None
+
+
+def wanted(daemon: Daemon) -> dict[str, Any]:
+    out: dict[str, Any] = {}
     for section in KNOWN:
         settings = daemon.settings.get(section)
-        if isinstance(settings, dict) and settings.get("enabled", True):
+        if isinstance(settings, list) or (isinstance(settings, dict) and settings.get("enabled", True)):
             out[section] = settings
     if "notifications" not in daemon.settings and daemon.rules.uses("notification"):
         out["notifications"] = {}

@@ -306,6 +306,58 @@ def cmd_dnd(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_secret(args: argparse.Namespace) -> int:
+    import getpass
+
+    from . import secret
+
+    if args.action == "list":
+        for name in secret.NAMES:
+            print(f"{name:<10} {'there' if secret.get(name) else '-'}")
+        return 0
+    if not args.name:
+        raise UsageError(f"which one? {', '.join(secret.NAMES)}")
+    if args.action == "remove":
+        secret.put(args.name, None)
+        print("removed from the keyring")
+        return 0
+    if args.new:
+        import secrets
+
+        value = secrets.token_urlsafe(24)
+        secret.put(args.name, value)
+        print(
+            f"A new token is in the keyring. Read it there, or: secret-tool lookup service {secret.SERVICE} username {args.name}"
+        )
+        return 0
+    value = getpass.getpass(f"Token or password for {args.name} (not shown): ").strip()
+    if not value:
+        raise UsageError("empty, nothing changed")
+    secret.put(args.name, value)
+    print("It is in the keyring. Restart the daemon to use it.")
+    return 0
+
+
+def cmd_adapters(args: argparse.Namespace) -> int:
+    reply = _call("adapters")
+    if args.json:
+        print(json.dumps(reply))
+        return 0
+    if reply["error"]:
+        print(f"config.toml has a mistake: {reply['error']}", file=sys.stderr)
+    for name, status in reply["adapters"].items():
+        print(f"{name:<14} {status}")
+    if not reply["adapters"]:
+        print("None. They start when their section is in config.toml, see docs/INTEGRATIONS.md")
+    return 0
+
+
+def cmd_focus(args: argparse.Namespace) -> int:
+    from . import jobs
+
+    return jobs.focus(args.work, args.rest, args.rounds, args.on, args)
+
+
 def cmd_autostart(args: argparse.Namespace) -> int:
     from . import autostart
 
@@ -392,6 +444,15 @@ def register(add: Any, where: argparse.ArgumentParser, write: argparse.ArgumentP
     q.add_argument("--watch", action="store_true", help="print events as they come, to learn their names")
     q = add("dnd", cmd_dnd, "do not disturb: beacon dnd 2h, beacon dnd on, beacon dnd off")
     q.add_argument("time", nargs="?")
+    q = add("secret", cmd_secret, "tokens for chats, mail and the webhook, kept in the keyring of the system")
+    q.add_argument("action", choices=("set", "remove", "list"))
+    q.add_argument("name", nargs="?")
+    q.add_argument("--new", action="store_true", help="make a random one, for the webhook")
+    add("adapters", cmd_adapters, "what the daemon listens to, and how that goes")
+    q = add("focus", cmd_focus, "work and rest in turns: beacon focus --work 25m --rest 5m --rounds 4", where)
+    q.add_argument("--work", default="25m")
+    q.add_argument("--rest", default="5m")
+    q.add_argument("--rounds", type=int, default=4)
     q = add("autostart", cmd_autostart, "start the daemon at login: beacon autostart install", write)
     q.add_argument("action", choices=("install", "uninstall"))
     q.add_argument("--yes", action="store_true", help="do not ask")
