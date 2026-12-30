@@ -41,7 +41,7 @@ beacon set all "#ff8800" --fade 500
 beacon scene candle --on desk
 beacon state waiting --ttl 60
 beacon save                    # make it the look without a computer
-beacon name 8A007F00 tree-1    # names live on the board
+beacon name 1A2B3C4D tree-1    # names live on the board
 beacon identify                # each one blinks its number
 ```
 

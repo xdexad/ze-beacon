@@ -413,7 +413,7 @@ def parser() -> argparse.ArgumentParser:
     q = add("bright", cmd_bright, "brightness 0..100, until the board is unplugged; 'beacon save' keeps it", where)
     q.add_argument("percent", type=int)
     add("save", cmd_save, "make the present look the one without a computer", where, write)
-    q = add("name", cmd_name, "give a board a name: beacon name 8A007F00 tree-1", write)
+    q = add("name", cmd_name, "give a board a name: beacon name 1A2B3C4D tree-1", write)
     q.add_argument("board")
     q.add_argument("name")
     add("identify", cmd_identify, "each board blinks its number", where)
