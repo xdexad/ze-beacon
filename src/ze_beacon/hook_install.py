@@ -29,14 +29,18 @@ EVENTS = (
 )
 
 
-def command() -> str:
-    """The full path: hooks do not run in the user's virtual environment."""
+def program() -> str:
+    """The full path: hooks and services do not run in the user's virtual environment."""
     here = Path(sys.argv[0]).resolve()
     if here.name.startswith("beacon") and here.exists():
-        return f"{shlex.quote(str(here))} {MARK}"
+        return shlex.quote(str(here))
     if found := shutil.which("beacon"):
-        return f"{shlex.quote(found)} {MARK}"
-    return f"{shlex.quote(sys.executable)} -m ze_beacon {MARK}"
+        return shlex.quote(found)
+    return f"{shlex.quote(sys.executable)} -m ze_beacon"
+
+
+def command() -> str:
+    return f"{program()} {MARK}"
 
 
 def entry(event: str, cmd: str) -> dict[str, Any]:
@@ -48,7 +52,7 @@ def entry(event: str, cmd: str) -> dict[str, Any]:
 
 def _ours(hook: Any) -> bool:
     text = str(hook.get("command", "")) if isinstance(hook, dict) else ""
-    return text.endswith(MARK) and ("beacon" in text)
+    return text.endswith(MARK) and "beacon" in text
 
 
 def without(settings: dict[str, Any]) -> dict[str, Any]:

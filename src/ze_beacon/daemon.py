@@ -6,11 +6,13 @@ moment later."""
 from __future__ import annotations
 
 import contextlib
+import itertools
 import logging
 import os
 import signal
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,6 +21,7 @@ from . import __version__, config, ipc, proto
 from .device import Beacon
 from .errors import BeaconError, UsageError
 from .fleet import MOVING, Fleet, Result, check_line, spread
+from .rules import DEFAULT_FOR, Rule, Rules
 from .service import Request, Service
 from .sources import Book, Source
 
@@ -49,18 +52,23 @@ class Lamp:
     sent_at: float = 0.0
     aligned: float = 0.0
     failures: int = 0
+    bright: str | None = None  # what to go back to after the quiet hours
 
 
 class Daemon(Service):
     def __init__(self, fleet: Fleet | None = None, settings: dict[str, Any] | None = None) -> None:
         super().__init__(fleet)
         self.settings = config.load() if settings is None else settings
+        self.rules = Rules(self.settings)
         self.book = Book()
+        self.dark: set[str] = set()  # serials somebody has switched off: no program lights them
+        self.dnd_until = 0.0
+        self.seen: deque[Request] = deque(maxlen=100)  # events without any text, for the terminal app
         self.lamps: dict[str, Lamp] = {}  # by serial
         self.looks: dict[str, Look] = {}  # by serial; kept while a board is away
         self.live: dict[str, str] = {}  # serial -> who draws it by itself (a show, music, a script)
         self.shows: dict[str, threading.Event] = {}
-        self.extras: list[Any] = []  # notifications, webhook, ...: things with close()
+        self.adapters: dict[str, Any] = {}  # notifications, webhook, ...: things with close()
         self.on_touch: list[Callable[[Beacon, str], bool]] = []
         self.helpers: dict[str, set[str]] = {}
         self._heard: dict[str, float] = {}
@@ -71,9 +79,14 @@ class Daemon(Service):
         self._released_until = 0.0
         self._port_names: object = None
         self._engine: threading.Thread | None = None
+        self._config_stamp = config.stamp()
+        self.config_error = ""
 
     # -- life ---------------------------------------------------------------------------------------------------------
     def start(self) -> Daemon:
+        from . import adapters
+
+        adapters.sync(self)
         self._engine = threading.Thread(target=self._loop, name="engine", daemon=True)
         self._engine.start()
         return self
@@ -92,6 +105,7 @@ class Daemon(Service):
                     with self._lock:
                         self.book.bury()
                     self._ports(now)
+                    self._config_file()
                     next_ports = now + PORTS
                 self._apply()
             except Exception:  # the lamp must go on
@@ -132,6 +146,22 @@ class Daemon(Service):
         for b in new:
             with contextlib.suppress(BeaconError):
                 b.command("events on")
+                if b.status().get("on") == "0":
+                    with self._lock:
+                        self.dark.add(b.serial)
+
+    def _config_file(self) -> None:
+        """Read config.toml again when it was saved. A mistake in it is told and the old rules stay."""
+        stamp = config.stamp()
+        if stamp == self._config_stamp:
+            return
+        self._config_stamp = stamp
+        try:
+            self.op_reload({})
+            log.info("configuration read again")
+        except UsageError as e:
+            self.config_error = str(e)
+            log.error("the old configuration stays: %s", e)
 
     # -- what every lamp should show ----------------------------------------------------------------------------------
     def wanted(self) -> dict[str, str]:
@@ -150,7 +180,20 @@ class Daemon(Service):
                 out[b.serial] = look.line
         for serial, source in self.assign(boards).items():
             out[serial] = self.source_line(source)
-        return {s: line for s, line in out.items() if s not in self.live}
+        return {s: line for s, line in out.items() if s not in self.live and s not in self.dark}
+
+    def _dim(self, lamp: Lamp, quiet: bool) -> None:
+        """Quiet hours: less light, except for a show that somebody has started."""
+        level = str(self.rules.quiet.level) if quiet and self.rules.quiet else None
+        serial = lamp.beacon.serial
+        with contextlib.suppress(BeaconError, KeyError):
+            if level is not None and serial not in self.live:
+                if lamp.bright is None:
+                    lamp.bright = lamp.beacon.status()["bright"]
+                    lamp.beacon.command(f"bright {level}")
+            elif lamp.bright is not None:
+                lamp.beacon.command(f"bright {lamp.bright}")
+                lamp.bright = None
 
     def source_line(self, s: Source) -> str:
         if s.look:
@@ -171,12 +214,17 @@ class Daemon(Service):
             self._dirty = False
             if now < self._released_until:
                 return
+            lamps = list(self.lamps.values())
             jobs = []
             for serial, line in self.wanted().items():
                 lamp = self.lamps[serial]
                 again = " ttl=" in line and now - lamp.sent_at >= REFRESH
                 if line != lamp.sent or again:
                     jobs.append((lamp, line))
+        quiet = self.rules.quiet_now()
+        for lamp in lamps:
+            if quiet or lamp.bright is not None:
+                self._dim(lamp, quiet)
         if jobs:
             self.fleet._parallel(lambda job: self._put(*job), jobs)
 
@@ -222,16 +270,25 @@ class Daemon(Service):
                 window = ""
                 source = None
         if source is None:
-            if gesture == "tap":
+            if gesture == "tap" and beacon.serial in self.dark:
+                self._switch([beacon], True)
+            elif gesture == "tap":
                 self._next_scene(beacon)
             elif gesture == "double":
-                with contextlib.suppress(BeaconError):
-                    beacon.command("off" if beacon.status().get("on") == "1" else "on")
+                self._switch([beacon], beacon.serial in self.dark)
         elif window:
             from .windows import raise_window
 
             raise_window(window)
         self.poke()
+
+    def _switch(self, boards: list[Beacon], on: bool) -> list[Result]:
+        with self._lock:
+            for b in boards:
+                (self.dark.discard if on else self.dark.add)(b.serial)
+                if on and b.serial in self.lamps:
+                    self.lamps[b.serial].sent = ""
+        return self.fleet.each(boards, lambda b: b.command("on" if on else "off"))
 
     def _next_scene(self, beacon: Beacon) -> None:
         with contextlib.suppress(BeaconError):
@@ -248,6 +305,7 @@ class Daemon(Service):
         self.end_show(name)
         stop = threading.Event()
         with self._lock:
+            self.dark.difference_update(serials)
             for s in serials:
                 self.live[s] = name
             self.shows[name] = stop
@@ -315,7 +373,11 @@ class Daemon(Service):
         check_line(line)
         boards = self.fleet.select(on)
         words = line.split()
-        if words[0] in ("on", "off") or " ttl=" in line:
+        if words[0] in ("on", "off"):
+            results = self._switch(boards, words[0] == "on")
+            self.poke()
+            return results
+        if " ttl=" in line:
             return self.fleet.each(boards, lambda b: b.command(line))
         # one board answers first, so that a wrong scene name is an error for the user and not a line in the log
         probe = self.fleet.each(boards[:1], lambda b: b.command(line))
@@ -332,6 +394,7 @@ class Daemon(Service):
                     self.looks.pop(b.serial, None)
                 else:
                     self.looks[b.serial] = look
+                self.dark.discard(b.serial)
                 lamp = self.lamps.get(b.serial)
                 if lamp and lamp.sent != line:
                     lamp.sent = ""
@@ -365,11 +428,18 @@ class Daemon(Service):
                 self.book.drop(name)
                 self.helpers.pop(name, None)
             else:
+                on, ttl = request.get("on"), min(max(float(request.get("ttl") or 30), 1), 86400)
+                if rule := self.rules.find({**request, "source": request.get("kind") or name, "name": name}):
+                    if rule.nothing:
+                        self.book.drop(name)
+                        return {"results": []}
+                    on, look = on or rule.on, look or rule.look or ""
+                    ttl = min(ttl, rule.lasts or ttl)
                 self.book.put(
                     name,
                     str(request["state"]),
-                    min(max(float(request.get("ttl") or 30), 1), 86400),
-                    on=request.get("on"),
+                    ttl,
+                    on=on,
                     n=request.get("n"),
                     project=request.get("project"),
                     window=request.get("window"),
@@ -380,6 +450,51 @@ class Daemon(Service):
                 )
         self.poke()
         return {"results": []}
+
+    def quiet(self) -> bool:
+        """Nobody wants to be called now: quiet hours or "do not disturb"."""
+        return time.time() < self.dnd_until or self.rules.quiet_now()
+
+    def event(self, event: Request) -> Rule | None:
+        """Something happened: a notification, a call of the webhook, a mail. A rule says whether a lamp shows it."""
+        rule = self.rules.find(event)
+        held = bool(rule and not rule.always and self.quiet())
+        self.seen.append(
+            {"at": time.time(), "event": event, "rule": rule.number if rule else None, "quiet": held, "id": next(_ids)}
+        )
+        if not rule or rule.nothing or held:
+            return None
+        name = ":".join(str(event[k]) for k in ("source", "app", "name") if event.get(k))[:120]
+        with self._lock:
+            self.book.drop(name)
+            self.book.put(
+                name,
+                rule.state or "notice",
+                rule.lasts or DEFAULT_FOR,
+                on=rule.on,
+                kind=event.get("source"),
+                look=rule.look,
+            )
+        self.poke()
+        return rule
+
+    def op_event(self, request: Request) -> Request:
+        event = {str(k)[:40]: str(v)[:80] for k, v in dict(request["event"]).items()}
+        rule = self.event({"source": "event", **event})
+        return {"rule": rule.number if rule else None}
+
+    def op_seen(self, request: Request) -> Request:
+        after = int(request.get("after") or 0)
+        return {"events": [e for e in self.seen if e["id"] > after]}
+
+    def op_dnd(self, request: Request) -> Request:
+        """seconds: do not disturb for so long; 0 ends it; nothing: only ask."""
+        if (s := request.get("seconds")) is not None:
+            self.dnd_until = time.time() + min(max(float(s), 0), 7 * 86400) if float(s) > 0 else 0.0
+        return {"dnd_until": self.dnd_until if self.dnd_until > time.time() else 0, "quiet": self.rules.quiet_now()}
+
+    def op_adapters(self, _: Request) -> Request:
+        return {"adapters": {k: a.status for k, a in self.adapters.items()}, "error": self.config_error}
 
     def _helpers(self, name: str, request: Request) -> int | None:
         """How many helpers a session has, by their ids: an event may be lost or come twice."""
@@ -418,6 +533,10 @@ class Daemon(Service):
 
         def save(b: Beacon) -> str:
             look = self.looks.get(b.serial)
+            lamp = self.lamps[b.serial]
+            if lamp.bright is not None:  # the quiet hours are not to be saved
+                b.command(f"bright {lamp.bright}")
+                lamp.bright = None
             if look:
                 b.command(look.line)
             reply = b.command("save")
@@ -476,10 +595,16 @@ class Daemon(Service):
         return {"stopped": self.end_show(request.get("show"))}
 
     def op_reload(self, _: Request) -> Request:
+        from . import adapters
+
+        settings = config.load()
+        rules = Rules(settings)  # raises before anything has changed
         with self._lock:
-            self.settings = config.load()
+            self.settings, self.rules, self.config_error = settings, rules, ""
+            self._config_stamp = config.stamp()
             self.fleet.groups = config.groups()
             self.fleet.order = config.load_fleet()["order"]
+        adapters.sync(self)
         self.poke()
         return {}
 
@@ -494,16 +619,21 @@ class Daemon(Service):
     def close(self) -> None:
         self._stop.set()
         self.end_show()
-        for extra in self.extras:
+        for extra in self.adapters.values():
             with contextlib.suppress(Exception):
                 extra.close()
         self.poke()
         if self._engine:
             self._engine.join(3)
+        for lamp in self.lamps.values():
+            self._dim(lamp, False)
         with contextlib.suppress(BeaconError):
             shown = self.assign(self.fleet.boards)
             self.fleet.each([b for b in self.fleet.boards if b.serial in shown], lambda b: b.command("clear"))
         self.fleet.close()
+
+
+_ids = itertools.count(1)
 
 
 def _pid(value: object) -> int | None:

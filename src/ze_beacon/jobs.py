@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import signal
 import subprocess
 import threading
@@ -11,6 +10,7 @@ import time
 from typing import Any
 
 from .errors import BeaconError, UsageError
+from .rules import seconds
 
 
 class Holder:
@@ -81,15 +81,6 @@ def run(argv: list[str], on: str | None, args: Any) -> int:
         code = 128 - code
     holder.finish("done" if code == 0 else "error", 300 if code == 0 else 3600)
     return code
-
-
-def seconds(text: str) -> int:
-    """'25m', '1h30m', '90', '45s' -> seconds."""
-    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?", text.strip())
-    total = sum(int(x or 0) * f for x, f in zip(m.groups(), (3600, 60, 1), strict=True)) if m else 0
-    if not 0 < total <= 86400:
-        raise UsageError(f"not a time: {text!r}. Use 25m, 1h30m or 45s")
-    return total
 
 
 def timer(text: str, on: str | None, args: Any) -> int:

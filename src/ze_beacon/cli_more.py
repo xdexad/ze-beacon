@@ -237,6 +237,91 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- rules and quiet
+def cmd_rules(args: argparse.Namespace) -> int:
+    from . import paths
+    from .rules import EXAMPLE, Rules
+
+    path = paths.config_file()
+    if args.example:
+        print(EXAMPLE, end="")
+        return 0
+    if args.watch:
+        return _watch(args)
+    rules = Rules(config.load())
+    if args.test:
+        event = dict(w.partition("=")[::2] for w in args.test)
+        rule = rules.find(event)
+        print(f"rule {rule.number}: {_rule_text(rule)}" if rule else "no rule fits")
+        return 0 if rule else 1
+    if not path.exists():
+        print(f"There is no {path} yet. Begin with: beacon rules --example")
+        return 0
+    print(path)
+    for r in rules.rules:
+        when = ", ".join(f"{k} = {' or '.join(v)}" for k, v in r.when.items())
+        print(f"{r.number:>3}  {when}  ->  {_rule_text(r)}")
+    if q := rules.quiet:
+        now = ", now" if rules.quiet_now() else ""
+        print(f"quiet from {q.begin:%H:%M} to {q.end:%H:%M} at {q.level} %{now}")
+    print("No mistakes found.")
+    return 0
+
+
+def _rule_text(r: Any) -> str:
+    if r.nothing:
+        return "nothing"
+    words = [r.look or f"state {r.state or 'as it is'}"]
+    words += [f"on {r.on}"] if r.on else []
+    words += [f"for {r.lasts} s"] if r.lasts else []
+    words += ["also in quiet hours"] if r.always else []
+    return ", ".join(words)
+
+
+def _watch(args: argparse.Namespace) -> int:
+    """Shows the names that rules can use, as they come."""
+    print("Events as they come, without any text of a message. Ctrl-C ends.", flush=True)
+    last = max((e["id"] for e in _call("seen")["events"]), default=0)
+    while True:
+        for e in _call("seen", after=last)["events"]:
+            last = e["id"]
+            words = " ".join(f"{k}={v}" for k, v in e["event"].items())
+            took = f"rule {e['rule']}" + (", quiet hours" if e["quiet"] else "") if e["rule"] else "no rule"
+            print(json.dumps(e) if args.json else f"{words}  ({took})", flush=True)
+        time.sleep(0.5)
+
+
+def cmd_dnd(args: argparse.Namespace) -> int:
+    from .rules import seconds
+
+    wish = {"on": 7 * 86400, "off": 0, None: None}
+    s = wish[args.time] if args.time in wish else seconds(args.time)
+    reply = _call("dnd", seconds=s)
+    if args.json:
+        print(json.dumps(reply))
+        return 0
+    until = reply["dnd_until"]
+    text = f"do not disturb until {time.strftime('%a %H:%M', time.localtime(until))}" if until else "off"
+    print(text + (", quiet hours now" if reply["quiet"] else ""))
+    return 0
+
+
+def cmd_autostart(args: argparse.Namespace) -> int:
+    from . import autostart
+
+    return autostart.change(args.action == "install", args.yes, args.dry_run)
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    try:
+        from .ui import App
+    except ImportError as e:
+        if "textual" not in str(e):
+            raise
+        raise UsageError("the terminal app needs textual: pip install 'ze-beacon[ui]'") from e
+    return App.start()
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     from . import doctor
 
@@ -281,6 +366,16 @@ def register(add: Any, where: argparse.ArgumentParser, write: argparse.ArgumentP
     q.add_argument("--project", metavar="DIR", help="only for this project, not for all")
     q.add_argument("--yes", action="store_true", help="do not ask")
     add("mcp", cmd_mcp, "MCP server on standard input and output, for agents")
+    add("ui", cmd_ui, "the terminal app: all lamps, scenes, rules and events on one screen")
+    q = add("rules", cmd_rules, "check the rules of config.toml, try them, watch events")
+    q.add_argument("--example", action="store_true", help="print a file to begin with")
+    q.add_argument("--test", nargs="+", metavar="KEY=VALUE", help="which rule fits: source=notification app=Telegram")
+    q.add_argument("--watch", action="store_true", help="print events as they come, to learn their names")
+    q = add("dnd", cmd_dnd, "do not disturb: beacon dnd 2h, beacon dnd on, beacon dnd off")
+    q.add_argument("time", nargs="?")
+    q = add("autostart", cmd_autostart, "start the daemon at login: beacon autostart install", write)
+    q.add_argument("action", choices=("install", "uninstall"))
+    q.add_argument("--yes", action="store_true", help="do not ask")
     add("doctor", cmd_doctor, "look for what is wrong: permissions, ports, hubs, versions")
 
 

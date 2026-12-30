@@ -29,6 +29,15 @@ def load() -> dict[str, Any]:
         raise UsageError(f"{path}: {e}") from e
 
 
+def stamp() -> object:
+    """Changes when config.toml changes."""
+    try:
+        s = paths.config_file().stat()
+        return s.st_mtime_ns, s.st_size, s.st_ino
+    except OSError:
+        return None
+
+
 def _fleet_file() -> Path:
     return paths.config_file().with_name("fleet.json")
 
