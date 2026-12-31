@@ -67,14 +67,38 @@ To give all boards the same start, while they are plugged into the computer:
 .venv/bin/beacon config limit 30  # never brighter than 30 % of the full light; 50 is the factory value
 ```
 
-## 4. Power
+## 4. With a computer: one garland, and a countdown
+
+Only if you like. All boards hang on one computer, over powered hubs.
+
+```sh
+.venv/bin/beacon list                 # are all of them there?
+.venv/bin/beacon arrange              # touch them from left to right
+.venv/bin/beacon scene chase          # light runs along the desk in that order
+.venv/bin/beacon newyear --rehearse   # the whole night in one minute
+```
+
+For midnight itself, start this in the evening and leave the window open. The first words keep the computer awake; leave the
+lid open as well:
+
+```sh
+systemd-inhibit --what=idle:sleep .venv/bin/beacon newyear --at 00:00
+```
+
+In the last hour the garland warms up slowly. In the last 15 seconds one board goes out each second. At midnight all burst into
+fireworks for some minutes, then gold until the morning. A board that is pulled out does not disturb the others. Ctrl-C ends the
+show, and the boards go back to their own look.
+
+This was shown with 15 simulated boards. Do the rehearsal with your real ones before the guests come.
+
+## 5. Power
 
 - Full white takes about 32 mA a board without the brightness limit (measured on one board), 15 boards about 0.5 A.
 - Every board asks for up to 100 mA, so a hub **without** its own supply is good for four. Use hubs with a supply, or chargers.
 - Some hubs switch their ports off without a computer, and some power banks switch off when so little is drawn. Test yours
   first.
 
-## 5. When something is wrong
+## 6. When something is wrong
 
 | What you see | What to do |
 |---|---|

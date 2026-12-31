@@ -6,7 +6,7 @@
 #include "settings.h"
 #include "touch.h"
 
-#define FW_VERSION "0.1.0"
+#define FW_VERSION "0.2.0"
 #define PROTOCOL_VERSION 1
 #define TICK_MS 10u
 #define LINE_MAX_LEN 160

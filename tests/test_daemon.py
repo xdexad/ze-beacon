@@ -270,3 +270,14 @@ def test_a_hand_on_the_switch_ends_the_show(world):
     d.handle({"op": "show", "line": "scene snow"})
     until(lambda: set(scenes(rack)) == {"snow"}, why="snow")
     assert not d.shows
+
+
+def test_a_board_that_vanishes_does_not_spoil_the_command(world, monkeypatch):
+    """The first board is asked first; it may be pulled out in just that moment."""
+    from ze_beacon.errors import Gone
+
+    rack, d = world
+    first = d.fleet.boards[0]
+    monkeypatch.setattr(first, "command", lambda line: (_ for _ in ()).throw(Gone("unplugged")))
+    assert d.handle({"op": "show", "line": "scene ocean"})["ok"]
+    until(lambda: shows(rack, 5)["scene"] == "ocean", why="the others show it")

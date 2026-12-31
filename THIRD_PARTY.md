@@ -22,4 +22,7 @@ installs the Python parts.
 | [jeepney](https://gitlab.com/takluyver/jeepney), optional | desktop notifications | MIT |
 | [paho-mqtt](https://github.com/eclipse-paho/paho.mqtt.python), optional | MQTT | EPL-2.0 or EDL-1.0 (BSD-3-Clause) |
 | [lupa](https://github.com/scoder/lupa) with Lua, optional | Lua scripts | MIT |
+| [numpy](https://github.com/numpy/numpy), optional | `beacon music` | BSD-3-Clause |
+| [keyring](https://github.com/jaraco/keyring), optional | tokens in the keyring of the system | MIT |
+| [websockets](https://github.com/python-websockets/websockets), optional | Slack, Discord | BSD-3-Clause |
 | [dfu-util](https://dfu-util.sourceforge.net/), a separate program | flashing | GPL-2.0 |

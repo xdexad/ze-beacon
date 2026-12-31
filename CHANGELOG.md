@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- Daemon: many boards at once, plugged and unplugged at any time; groups, order by touch, waves over all boards, the New Year show.
+- Agents: Claude Code hooks with an installer and as a plugin, an MCP server, `run timer event progress celebrate focus`.
+- Rules, quiet hours, do not disturb, desktop notifications.
+- `beacon ui`, the terminal app.
+- `beacon music`, `beacon play` for scripts in Python and Lua, nine examples.
+- Servers, GitHub Actions, battery, on air, calendar, Telegram, Slack, Discord, Matrix, mail, webhook, MQTT.
+- Firmware: the processor clock follows the USB trim, so boards stay in step.
+
 ## 0.1.0
 
 First version: the garland.

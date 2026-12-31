@@ -19,7 +19,7 @@ from typing import Any
 
 from . import __version__, config, ipc, proto
 from .device import Beacon
-from .errors import BeaconError, UsageError
+from .errors import BeaconError, CommandError, UsageError
 from .fleet import MOVING, Fleet, Result, check_line, spread
 from .rules import DEFAULT_FOR, Rule, Rules, usual_rule
 from .service import Request, Service
@@ -433,9 +433,12 @@ class Daemon(Service):
         if " ttl=" in line:
             return self.fleet.each(boards, lambda b: b.command(line))
         # one board answers first, so that a wrong scene name is an error for the user and not a line in the log
-        probe = self.fleet.each(boards[:1], lambda b: b.command(line))
-        if probe[0].error:
-            return probe
+        for b in boards:
+            probe = self.fleet.each([b], lambda b: b.command(line))
+            if isinstance(probe[0].error, CommandError):
+                return probe
+            if not probe[0].error:
+                break  # else it was unplugged at this moment, or hangs: ask the next one
         look = None if line == "clear" else Look(line)
         with self._lock:
             taken = {self.live[b.serial] for b in boards if b.serial in self.live}
