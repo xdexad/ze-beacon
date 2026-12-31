@@ -7,6 +7,12 @@ class BeaconError(Exception):
     exit_code = 1
 
 
+class Busy(BeaconError):
+    """The lamp belongs to something more important."""
+
+    exit_code = 1
+
+
 class UsageError(BeaconError):
     """The request itself is wrong: a bad colour, an unknown option."""
 

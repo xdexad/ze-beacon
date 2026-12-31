@@ -15,7 +15,7 @@ from typing import Any
 
 from .. import secret as store
 from ..errors import BeaconError
-from . import Adapter, Broken
+from . import Adapter, Broken, Trouble
 from .webhook import act
 
 EFFECTS = ["garland", "classic", "tree", "snow", "candle", "champagne", "fireworks", "aurora"]
@@ -59,6 +59,13 @@ def lines(command: dict[str, Any]) -> list[str]:
     return [*out, "on"]
 
 
+def _password() -> str | None:
+    try:
+        return store.get("mqtt")
+    except store.Locked:
+        raise Trouble("the keyring is locked") from None
+
+
 class Listener(Adapter):
     name = "mqtt"
 
@@ -77,7 +84,7 @@ class Listener(Adapter):
         self.sent: dict[str, str] = {}
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         if s.get("user"):
-            client.username_pw_set(str(s["user"]), store.get("mqtt"))
+            client.username_pw_set(str(s["user"]), _password())
         if s.get("tls"):
             client.tls_set()
         client.will_set(f"{self.prefix}/online", "0", retain=True)
@@ -120,8 +127,8 @@ class Listener(Adapter):
                 op = "send" if line.startswith("bright") else "show"
                 self.daemon.handle({"op": op, "on": serial, "line": line})
             self._tell(client)
-        except (ValueError, KeyError, TypeError, AttributeError):
-            pass  # not for us
+        except Exception:
+            pass  # not for us; an error here would end the thread that listens
 
     def _tell(self, client: Any) -> None:
         if self.status != "connected":

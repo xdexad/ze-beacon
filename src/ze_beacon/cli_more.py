@@ -135,6 +135,8 @@ def cmd_newyear(args: argparse.Namespace) -> int:
 
     plan = newyear.Plan.make(args.at, args.rehearse)
     when = time.strftime("%H:%M:%S", time.localtime(plan.midnight))
+    if plan.midnight < time.time():
+        when += " (it has passed, so the lamps begin with what comes after it)"
     if args.dry_run:
         print(f"midnight at {when}, gold until {time.strftime('%H:%M', time.localtime(plan.end))}")
         return 0
@@ -313,7 +315,11 @@ def cmd_secret(args: argparse.Namespace) -> int:
 
     if args.action == "list":
         for name in secret.NAMES:
-            print(f"{name:<10} {'there' if secret.get(name) else '-'}")
+            try:
+                there = "there" if secret.get(name) else "-"
+            except secret.Locked as e:
+                there = str(e)
+            print(f"{name:<10} {there}")
         return 0
     if not args.name:
         raise UsageError(f"which one? {', '.join(secret.NAMES)}")

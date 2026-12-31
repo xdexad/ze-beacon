@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import IO, Any
 
-from .errors import UsageError
+from .errors import Busy, UsageError
 from .link import Color, Link, Stage
 
 RATE = 22050
@@ -219,6 +219,7 @@ def run(mode: str, on: str | None, stdin: bool, seconds: float | None = None, qu
     start = time.monotonic()
     with Link() as link:
         stage: Stage | None = None
+        again = 0.0
         past: deque[Levels] = deque([Levels()], maxlen=200)
         try:
             if not quiet:
@@ -226,8 +227,11 @@ def run(mode: str, on: str | None, stdin: bool, seconds: float | None = None, qu
             while (t := time.monotonic() - start) < (seconds or math.inf) and not ear.ended:
                 x = ear.now()
                 past.append(x)
-                if stage is None and x.silent < 0.5:
-                    stage = Stage(link, "music", on)
+                if stage is None and x.silent < 0.5 and time.monotonic() >= again:
+                    try:
+                        stage = Stage(link, "music", on)
+                    except Busy:  # the New Year show; wait until it is over
+                        again = time.monotonic() + 5
                 elif stage and x.silent > 8:  # a pause gives the lamps back
                     stage.leave()
                     stage = None

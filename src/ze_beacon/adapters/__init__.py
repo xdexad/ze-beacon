@@ -9,6 +9,7 @@ import importlib
 import json
 import logging
 import threading
+import time
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING, Any
@@ -55,9 +56,9 @@ class Adapter:
     def _loop(self) -> None:
         pause = 2.0
         while not self.stop.is_set():
+            begin = time.monotonic()
             try:
                 self.run()
-                pause = 2.0
             except Broken as e:
                 self.status = f"off: {e}"
                 log.warning("%s is off: %s", self.name, e)
@@ -65,8 +66,12 @@ class Adapter:
             except Exception as e:
                 if self.stop.is_set():
                     return
-                self.status = f"trying again: {type(e).__name__}"  # an error text could hold a token or a message
-                log.warning("%s: %s, trying again in %d s", self.name, type(e).__name__, pause)
+                if time.monotonic() - begin > 120:
+                    pause = 2.0  # it was well for a while: this is a new trouble
+                # the text of a foreign error could hold a token or a message
+                why = str(e) if isinstance(e, Trouble) else type(e).__name__
+                self.status = f"trying again: {why}"
+                log.warning("%s: %s, trying again in %d s", self.name, why, pause)
             self.stop.wait(pause)
             pause = min(pause * 2, 300)
 
@@ -82,13 +87,21 @@ class Broken(Exception):
     """The text is for the user."""
 
 
+class Trouble(Exception):
+    """It may be better in a minute. The text is for the user and holds nothing private."""
+
+
 def secret(name: str, settings: dict[str, Any]) -> str:
     """The token of an adapter. One in config.toml is refused: that file gets copied, shown and committed."""
     from .. import secret as store
 
     if any(k in settings for k in ("token", "password", "secret")):
         raise Broken(f"no token belongs into config.toml. Take it out and run: beacon secret set {name}")
-    if value := store.get(name):
+    try:
+        value = store.get(name)
+    except store.Locked:
+        raise Trouble("the keyring is locked") from None
+    if value:
         return value
     raise Broken(f"no token. Run: beacon secret set {name}, or set {store.variable(name)}")
 
@@ -101,11 +114,11 @@ def fetch(url: str, headers: dict[str, str] | None = None, body: Any = None, tim
         with urllib.request.urlopen(urllib.request.Request(url, data, head), timeout=timeout) as r:
             return json.loads(r.read(20_000_000))
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403, 404):
-            raise Broken(f"the server refuses the token (HTTP {e.code})") from None
-        raise ConnectionError(f"HTTP {e.code}") from None
+        if e.code == 401:
+            raise Broken("the server refuses the token (HTTP 401)") from None
+        raise Trouble(f"the server says HTTP {e.code}") from None
     except urllib.error.URLError:
-        raise ConnectionError("not reachable") from None
+        raise Trouble("the server is not reachable") from None
 
 
 def wanted(daemon: Daemon) -> dict[str, Any]:

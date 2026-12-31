@@ -226,6 +226,13 @@ class App(TextualApp[int]):
         scenes.add_options(self.festive + [n for n in self.names if n not in self.festive])
 
     def _paint(self, boards: list[dict[str, Any]], error: str, events: list[Any], info: dict[str, Any]) -> None:
+        if (
+            self._ending.is_set()
+            or not self.is_running
+            or not self.screen_stack
+            or not self.screen_stack[0].query("#lamps")
+        ):
+            return  # the window closes
         self.boards, self._error = boards, error
         serials = [b["serial"] for b in boards]
         if self.current not in serials:

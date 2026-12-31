@@ -34,7 +34,7 @@ def act(daemon: Any, body: Any) -> dict[str, Any]:
             request = {"op": "state", "source": source, "kind": str(body.get("source") or "webhook")[:60], "on": on}
             return daemon.handle({**request, "state": body["state"], "ttl": float(body.get("ttl") or 300)})
         return daemon.handle({"op": "event", "event": {"source": "webhook", **body}})
-    except (BeaconError, ValueError, TypeError) as e:
+    except (BeaconError, ValueError, TypeError, OverflowError) as e:
         return {"ok": False, "error": str(e)}
 
 

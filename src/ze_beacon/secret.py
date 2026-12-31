@@ -5,10 +5,14 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from .errors import UsageError
+from .errors import BeaconError, UsageError
 
 SERVICE = "ze-beacon"
 NAMES = ("webhook", "telegram", "slack", "discord", "matrix", "imap", "mqtt")
+
+
+class Locked(BeaconError):
+    """Ask again later."""
 
 
 def variable(name: str) -> str:
@@ -29,8 +33,10 @@ def get(name: str) -> str | None:
     if ring := _keyring():
         try:
             return ring.get_password(SERVICE, name)
-        except Exception:  # no keyring runs here, or it is locked
-            return None
+        except Exception as e:
+            if type(e).__name__ == "NoKeyringError":
+                return None
+            raise Locked("the keyring is locked or does not answer") from None
     return None
 
 

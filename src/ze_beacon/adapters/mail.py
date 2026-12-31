@@ -36,6 +36,8 @@ class Listener(Adapter):
         try:
             try:
                 box.login(str(user), password)
+            except imaplib.IMAP4.abort:
+                raise  # the line broke, that says nothing about the password
             except imaplib.IMAP4.error:
                 raise Broken("the server refuses user or password") from None
             if "IDLE" not in box.capabilities:

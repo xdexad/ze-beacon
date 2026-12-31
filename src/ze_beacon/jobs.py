@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any
 
-from .errors import BeaconError, UsageError
+from .errors import UsageError
 from .rules import seconds
 
 
@@ -25,18 +25,22 @@ class Holder:
         self._request: dict[str, Any] | None = None
         self._wake = threading.Event()
         self._end = False
+        self._open = True
         try:
             self._session.__enter__()
-        except BeaconError:
+        except Exception:  # no lamp, a mistake in config.toml, anything: the command matters more
+            self._open = False
             self._end = True
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
     def _call(self, request: dict[str, Any]) -> None:
         with self._lock:
+            if not self._open:
+                return
             try:
                 self._session.call("state", source=self.source, on=self.on, **request)
-            except BeaconError:
+            except Exception:
                 pass  # no lamp, or it was pulled out
 
     def _loop(self) -> None:
@@ -55,8 +59,9 @@ class Holder:
     def dnd(self, length: int) -> None:
         with self._lock:
             try:
-                self._session.call("dnd", seconds=length)
-            except BeaconError:
+                if self._open:
+                    self._session.call("dnd", seconds=length)
+            except Exception:
                 pass  # no daemon
 
     def finish(self, state: str | None, ttl: int = 300, **more: Any) -> None:
@@ -64,7 +69,10 @@ class Holder:
         self._wake.set()
         self._thread.join(2)
         self._call({"state": state or "gone", "ttl": ttl, **more})
-        self._session.__exit__()
+        try:
+            self._session.__exit__()
+        except Exception:
+            pass
 
 
 def run(argv: list[str], on: str | None, args: Any) -> int:

@@ -29,9 +29,9 @@ def _when(params: str, value: str) -> dt.datetime | None:
         return t.replace(tzinfo=dt.timezone.utc)
     zone = next((p[5:].strip('"') for p in params.split(";") if p.startswith("TZID=")), "")
     try:
-        return t.replace(tzinfo=ZoneInfo(zone)) if zone else t.astimezone()
+        return t.replace(tzinfo=ZoneInfo(zone)) if zone else t
     except (ZoneInfoNotFoundError, ValueError):
-        return t.astimezone()  # names of Outlook: take the local time
+        return t  # names of Outlook. Without a zone it is the local time of its day, summer or winter
 
 
 def meetings(text: str, begin: dt.datetime, end: dt.datetime) -> list[dt.datetime]:
@@ -47,7 +47,8 @@ def meetings(text: str, begin: dt.datetime, end: dt.datetime) -> list[dt.datetim
             continue
         elif line == "END:VEVENT":
             if event.get("start") and event.get("STATUS") != "CANCELLED":
-                out += [t for t in _series(event, begin, end) if t not in event["without"]]
+                without = {t.astimezone() for t in event["without"]}
+                out += [t for t in _series(event, begin, end) if t not in without]
             event = None
         elif name == "DTSTART":
             event["start"] = _when(params, value)
@@ -62,7 +63,7 @@ def _series(event: dict[str, Any], begin: dt.datetime, end: dt.datetime) -> list
     start: dt.datetime = event["start"]
     rule = dict(p.split("=", 1) for p in event.get("RRULE", "").split(";") if "=" in p)
     if rule.get("FREQ") not in ("DAILY", "WEEKLY"):
-        return [start] if begin <= start < end else []
+        return [start.astimezone()] if begin <= start.astimezone() < end else []
     step = int(rule.get("INTERVAL", 1))
     days = {DAYS[d] for d in rule.get("BYDAY", "").split(",") if d in DAYS} or None
     if rule["FREQ"] == "WEEKLY":
@@ -73,13 +74,14 @@ def _series(event: dict[str, Any], begin: dt.datetime, end: dt.datetime) -> list
     out = []
     t = start
     for _ in range(20000):
-        if t >= end or left <= 0 or (until and t > until):
+        real = t.astimezone()
+        if real >= end or left <= 0 or (until and real > until.astimezone()):
             break
         turn = (t.date() - monday).days // 7 if rule["FREQ"] == "WEEKLY" else (t.date() - start.date()).days
         if turn % step == 0 and (days is None or t.weekday() in days):
             left -= 1
-            if t >= begin:
-                out.append(t)
+            if real >= begin:
+                out.append(real)
         t += dt.timedelta(days=1)  # the same wall clock time, also when the clocks change
     return out
 

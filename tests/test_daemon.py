@@ -265,7 +265,8 @@ def test_rehearsal_survives_a_board_that_is_pulled_out(world):
 
 def test_a_hand_on_the_switch_ends_the_show(world):
     rack, d = world
-    assert d.handle({"op": "newyear", "at": "00:00"})["boards"] == 15
+    later = time.strftime("%H:%M", time.localtime(time.time() + 7200))
+    assert d.handle({"op": "newyear", "at": later})["boards"] == 15
     until(lambda: shows(rack, 1)["scene"].startswith("garland"), why="party")
     d.handle({"op": "show", "line": "scene snow"})
     until(lambda: set(scenes(rack)) == {"snow"}, why="snow")

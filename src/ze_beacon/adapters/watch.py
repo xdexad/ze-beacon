@@ -41,7 +41,7 @@ def check(w: dict[str, Any]) -> bool:
                 return True
         run = subprocess.run(w["command"], shell=True, capture_output=True, timeout=limit, stdin=subprocess.DEVNULL)
         return run.returncode == 0
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except Exception:  # whatever it answered, it was not well
         return False
 
 

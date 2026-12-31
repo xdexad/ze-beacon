@@ -86,10 +86,13 @@ systemd-inhibit --what=idle:sleep .venv/bin/beacon newyear --at 00:00
 ```
 
 In the last hour the garland warms up slowly. In the last 15 seconds one board goes out each second. At midnight all burst into
-fireworks for some minutes, then gold until the morning. A board that is pulled out does not disturb the others. Ctrl-C ends the
+fireworks for some minutes, then gold until the morning. Started late, up to six hours after midnight, the show begins with what
+is due then. A board that is pulled out does not disturb the others. Ctrl-C ends the
 show, and the boards go back to their own look.
 
-This was shown with 15 simulated boards. Do the rehearsal with your real ones before the guests come.
+Music and scripts do not take lamps from this show; a scene that you choose by hand does.
+
+This was shown with 15 simulated boards, and the rehearsal with one real board. Do the rehearsal with your real ones before the guests come.
 
 ## 5. Power
 

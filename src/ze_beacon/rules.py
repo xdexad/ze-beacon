@@ -26,6 +26,7 @@ from .sources import PRIORITY
 
 LOOK_KEYS = ("color", "color2", "speed", "level", "seed", "n", "text")
 SHOW_KEYS = ("scene", "state", *LOOK_KEYS, "on", "for", "nothing")
+EVENT_WORDS = ("source", "app", "name", "state", "urgency", "sender", "chat", "project")
 RULE_KEYS = ("when", "show", "always")
 DEFAULT_FOR = 20
 
@@ -86,6 +87,9 @@ def _parse(number: int, raw: Any) -> Rule:
             raise wrong(f"unknown key {key!r} in show. There is: {', '.join(SHOW_KEYS)}")
     if not when:
         raise wrong('an empty when fits everything. Write what it is for, or use source = "*"')
+    for key in when:
+        if key not in EVENT_WORDS:
+            raise wrong(f"unknown key {key!r} in when. There is: {', '.join(EVENT_WORDS)}")
     if "scene" in show and "state" in show:
         raise wrong("show has a scene or a state, not both")
     state = str(show.get("state", ""))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import shlex
 import shutil
 import sys
@@ -103,13 +104,19 @@ def change(path: Path, install: bool, yes: bool, dry_run: bool) -> int:
         if input(f"Write this to {path}? [y/N] ").strip().lower() not in ("y", "yes"):
             print("Nothing changed.")
             return 1
+    if (path.read_text() if path.exists() else "") != old_text:
+        raise UsageError(f"{path} has changed in the meantime. Nothing written, please start again")
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         copy = path.with_name(f"{path.name}.{time.strftime('%Y%m%d-%H%M%S')}.beacon-backup")
         shutil.copy2(path, copy)
         print(f"The old file is kept as {copy}")
     tmp = path.with_name(path.name + ".beacon-tmp")
-    tmp.write_text(new_text)
+    tmp.unlink(missing_ok=True)
+    with open(
+        os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
+    ) as f:  # others never read it, not even now
+        f.write(new_text)
     if path.exists():
         shutil.copymode(path, tmp)
     tmp.replace(path.resolve() if path.is_symlink() else path)
@@ -120,6 +127,4 @@ def change(path: Path, install: bool, yes: bool, dry_run: bool) -> int:
 def settings_path(project: str | None) -> Path:
     if project:
         return Path(project).resolve() / ".claude" / "settings.local.json"
-    import os
-
     return Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "settings.json"

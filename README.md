@@ -81,8 +81,8 @@ Three words, used strictly: *built*, *simulated*, *tested on the board*.
 
 | | |
 |---|---|
-| Tested on the board (rev 1, one piece) | colours, USB port, protocol, touch gestures, garland without a computer, settings over a restart, `beacon flash`, all three ways back to the boot loader, `beacon run`, frames of `beacon music` and of a script |
-| Simulated | many boards, order by touch, the New Year show, the terminal app, rules and quiet hours, the flash limiter, thermal protection, touch through a cap, power cut while saving |
+| Tested on the board (rev 1, one piece) | colours, USB port, protocol, touch gestures, garland without a computer, settings over a restart, `beacon flash`, all three ways back to the boot loader, `beacon run`, frames of `beacon music` and of a script, the New Year rehearsal; one hour of commands without a break |
+| Simulated | many boards (one hour with 15), order by touch, the New Year show, the terminal app, rules and quiet hours, the flash limiter, thermal protection, touch through a cap, power cut while saving |
 | Tested on Ubuntu 22.04 | desktop notifications (GNOME), capture of the sound (PulseAudio), hooks of Claude Code: start of a session and "working" |
 | Tested against stand-in servers only | Telegram, Matrix, Slack, Discord, IMAP, MQTT |
 | Not tested | a whole conversation with Claude Code, many real boards on one hub, a closed tube, macOS and Windows |

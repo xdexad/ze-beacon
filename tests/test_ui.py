@@ -45,7 +45,7 @@ def text(app):
 def test_scenes_marks_and_saving(own_world):
     async def steps(app, pilot):
         await wait(pilot, lambda: len(app.boards) == 3 and app.names and app.focused)
-        assert "sim-3" in text(app) and "5.00 V" in text(app)
+        await wait(pilot, lambda: "sim-3" in text(app) and "5.00 V" in text(app))
         assert {shows(rack, i)["scene"] for i in (1, 2, 3)} == {"idle"}  # looking changes nothing
         await pilot.press("right", "down")
         await wait(pilot, lambda: shows(rack, 2)["scene"].startswith("garland"))

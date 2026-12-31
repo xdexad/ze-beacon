@@ -8,6 +8,7 @@ is stopped when a picture takes too long. So a Lua script from somebody else is 
 
 from __future__ import annotations
 
+import faulthandler
 import math
 import os
 import time
@@ -193,6 +194,31 @@ end
 """
 
 
+def _plain_text(text: str) -> str:
+    """No escape codes: some terminals let them write the clipboard."""
+    return "".join(c if c.isprintable() or c in "\t\n" else "?" for c in text)
+
+
+class Watchdog:
+    """Ends this process when Lua is stuck inside one of its own functions, where no hook and no Ctrl-C reaches it. The daemon then
+    gives the lamps back."""
+
+    LIMIT = 5.0
+
+    def __init__(self) -> None:
+        self._armed = -1e9
+        self.pat()
+
+    def pat(self) -> None:
+        if time.monotonic() - self._armed > 1:
+            faulthandler.dump_traceback_later(self.LIMIT, exit=True)
+            self._armed = time.monotonic()
+
+    def close(self) -> None:
+        faulthandler.cancel_dump_traceback_later()
+        self._armed = -1e9
+
+
 def _nothing(obj: Any, name: Any, setting: bool) -> Any:
     """Lua code gets no attribute of any Python object: __globals__ alone would be the way out of the box."""
     raise AttributeError("not allowed")
@@ -217,7 +243,9 @@ class LuaScript:
             return to_color(str(text))[i - 1]
 
         table = lua.table_from({n: self._plain(getattr(senses, n)) for n in NAMES})
-        self._load, self._has, self._call = lua.execute(LUA, named, table, lambda text: print(text, flush=True))
+        self._load, self._has, self._call = lua.execute(
+            LUA, named, table, lambda text: print(_plain_text(str(text)), flush=True)
+        )
         self._guard(self._load, path.read_text(encoding="utf-8"), path.name)
 
     @staticmethod
@@ -228,7 +256,7 @@ class LuaScript:
         try:
             return f(*args)
         except Exception as e:
-            raise ScriptError(f"{str(e) or 'too much memory'} ({self.path.name})") from e
+            raise ScriptError(f"{_plain_text(str(e)) or 'too much memory'} ({self.path.name})") from e
 
     def has(self, name: str) -> bool:
         return bool(self._has(name))
@@ -255,8 +283,11 @@ def load(path: Path, senses: Senses) -> PythonScript | LuaScript:
 def run(file: str, on: str | None, seconds: float | None = None, quiet: bool = False) -> int:
     path = find(file)
     senses = Senses()
-    script = load(path, senses)
+    dog = Watchdog() if path.suffix.lower() == ".lua" else None
     try:
+        script = load(path, senses)
+        if dog:
+            dog.close()  # finding the lamps may take its time
         with Link() as link:
             stage = Stage(link, f"play {path.name}", on, urgent=not script.has("touch"))  # a game is not interrupted
             n = len(stage.lamps)
@@ -268,6 +299,8 @@ def run(file: str, on: str | None, seconds: float | None = None, quiet: bool = F
             due = start
             try:
                 while (t := time.monotonic() - start) < (seconds or math.inf):
+                    if dog:
+                        dog.pat()
                     if script.has("touch"):
                         for spot, gesture in stage.touches():
                             script.call("touch", spot.index, gesture)
@@ -282,6 +315,8 @@ def run(file: str, on: str | None, seconds: float | None = None, quiet: bool = F
             finally:
                 stage.leave()
     finally:
+        if dog:
+            dog.close()
         senses.close()
     return 0
 

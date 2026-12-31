@@ -43,8 +43,8 @@ class Plan:
             raise UsageError(f"not a time: {at!r}. Use HH:MM")
         clock = {"hour": int(m[1]), "minute": int(m[2]), "second": int(m[3] or 0), "microsecond": 0}
         t = dt.datetime.fromtimestamp(now).replace(**clock)
-        if t.timestamp() <= now:
-            t += dt.timedelta(days=1)
+        if t.timestamp() <= now and now - t.timestamp() > 6 * 3600:
+            t += dt.timedelta(days=1)  # else: started late, the party is on
         morning = (t + dt.timedelta(hours=10)).replace(hour=7, minute=0, second=0)
         if morning <= t:
             morning = t + dt.timedelta(hours=7)
@@ -98,6 +98,9 @@ class Party:
         lines = {}
         for i, s in enumerate(serials):
             line = self.plan.look(now, i, len(serials))
+            if self.stage.live.get(s) != "newyear":  # somebody has borrowed it
+                self._sent.pop(s, None)
+                continue
             beacon = lamps[s].beacon if s in lamps else None
             old = self._sent.get(s)
             if beacon is None:

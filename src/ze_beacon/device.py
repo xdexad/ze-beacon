@@ -88,6 +88,8 @@ class Beacon:
             self._serial = serial.Serial(self.port.path, 115200, timeout=None, write_timeout=timeout, exclusive=True)
         except serial.SerialException as e:
             raise _open_error(self.port.path, e) from e
+        except Exception as e:  # termios has an error of its own when the port goes while it is opened
+            raise Gone(f"cannot open {self.port.path}: {e}") from e
         self._reader = threading.Thread(target=self._read, name=f"beacon {self.port.path}", daemon=True)
         self._reader.start()
         try:
@@ -121,7 +123,7 @@ class Beacon:
         info = fields(self.command("id"))
         if info.get("product") != "ze-beacon" or not info.get("serial"):
             raise NotABeacon(f"{self.port.path} is not a Beacon")
-        if int(info.get("proto", 0)) != PROTOCOL:
+        if info.get("proto") != str(PROTOCOL):
             raise NotABeacon(f"{self.port.path} speaks protocol {info.get('proto')}, this program speaks {PROTOCOL}")
         return info
 
@@ -142,8 +144,13 @@ class Beacon:
                     if line.startswith("!"):
                         if self.on_event:
                             self.on_event(self, line[1:])
-                    elif line and (not self._expect or self._expect.popleft()):
-                        self._replies.put(line)
+                    elif line:
+                        try:
+                            wanted = self._expect.popleft()
+                        except IndexError:  # nothing on its way that we know of, or _sync() has just cleared it
+                            wanted = True
+                        if wanted:
+                            self._replies.put(line)
                 buffer = buffer[-1024:]
         except (serial.SerialException, OSError, TypeError, ValueError):
             pass  # unplugged, or closed under our feet

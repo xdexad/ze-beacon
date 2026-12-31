@@ -59,7 +59,7 @@ game: other states do not interrupt it. All other scripts give way for a moment 
 ## What a script may do
 
 - **Lua** runs in a box: mathematics, strings, tables, the helpers above. No files, no network, no programs, and it is stopped when one
-  picture takes too long. A Lua script of somebody else is safe to try.
+  picture takes too long, after five seconds at the latest. A Lua script of somebody else is safe to try.
 - **Python** is a program with all your rights. Read a script of somebody else before you start it.
 - No script can flash the lamp more than three times in a second: the firmware holds that back.
 

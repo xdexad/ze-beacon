@@ -210,7 +210,8 @@ beacon secret set webhook --new
 curl -H "Authorization: Bearer $TOKEN" -d '{"source": "grafana", "state": "error", "ttl": 600}' http://127.0.0.1:8765/event
 ```
 
-The body is a state (`source state ttl on`), a scene (`scene color speed on`), or any words for the rules (`{"source": "doorbell"}`).
+The body is a state (`source state ttl on`), a scene (`scene color speed on`), or an event with the words that rules know (`{"source": "doorbell"}`). Other words
+are not kept.
 
 ## MQTT, Home Assistant
 

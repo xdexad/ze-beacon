@@ -70,6 +70,9 @@ class Fleet:
             except BeaconError as e:
                 self.errors[port.path] = e
                 return
+            except Exception as e:  # one strange port must not hide the others
+                self.errors[port.path] = BeaconError(f"{port.path}: {type(e).__name__}: {e}")
+                return
             with self._lock:
                 self.errors.pop(port.path, None)
                 self._boards[port.path] = b

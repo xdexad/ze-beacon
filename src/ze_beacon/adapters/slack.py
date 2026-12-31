@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import Adapter, Broken, fetch, secret
+from . import Adapter, Broken, Trouble, fetch, secret
 
+REFUSED = ("invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "missing_scope")
+REFUSED += ("not_allowed_token_type", "no_permission", "access_denied")
 LOOK = {"scene": "pulse", "color": "e01e5a", "for": "20s"}
 
 
@@ -35,7 +37,8 @@ class Listener(Adapter):
         head = {"Authorization": f"Bearer {secret('slack', self.settings)}"}
         reply = fetch(f"{self.settings.get('server', 'https://slack.com')}/api/apps.connections.open", head, body={})
         if not reply.get("ok"):
-            raise Broken(f"Slack says {str(reply.get('error'))[:40]}")
+            why = str(reply.get("error"))[:40]
+            raise (Broken if why in REFUSED else Trouble)(f"Slack says {why}")
         with connect(reply["url"], open_timeout=15) as ws:
             self.status = "listening"
             while not self.stop.is_set():
