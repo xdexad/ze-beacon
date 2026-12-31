@@ -350,12 +350,12 @@ static px_t px_bytes(uint8_t const c[3]) { return px_rgb((uint32_t) c[0] << 16 |
 
 static void d_custom(scene_in_t const *in, frame_t *out) {
   pattern_t const *const p = in->pattern;
-  if (!p || p->n == 0) {
+  uint32_t total = 0, i = 0;
+  for (uint32_t k = 0; k < p->n; k++) total += (uint32_t) p->step[k].fade + p->step[k].hold;  // up to 2.4 million
+  if (total == 0) {
     d_garland(in, out);
     return;
   }
-  uint32_t total = 0, i = 0;
-  for (uint32_t k = 0; k < p->n; k++) total += (uint32_t) p->step[k].fade + p->step[k].hold;  // up to 2.4 million
   uint32_t at = (in->t % total + total / 1000u * in->look->phase) % total;
   while (at >= (uint32_t) p->step[i].fade + p->step[i].hold) at -= (uint32_t) p->step[i].fade + p->step[i].hold, i++;
   step_t const *const to = &p->step[i];
