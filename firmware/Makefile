@@ -35,7 +35,7 @@ LDFLAGS := $(CPU) -Tstm32c071xb.ld -nostartfiles --specs=nano.specs --specs=nosy
 all: $(OUT).bin
 $(OUT).bin: $(OUT).elf
 	$(P)objcopy -O binary $< $@
-	@$(P)size $< | awk 'NR==2 {printf "flash %d of 126976 bytes (%.0f %%), RAM %d of 24576 bytes (%.0f %%, 4096 of it kept for the stack)\n", $$1+$$2, ($$1+$$2)/1269.76, $$2+$$3, ($$2+$$3)/245.76}'
+	@$(P)size $< | awk 'NR==2 {printf "flash %d of 122880 bytes (%.0f %%), RAM %d of 24576 bytes (%.0f %%, 4096 of it kept for the stack)\n", $$1+$$2, ($$1+$$2)/1228.8, $$2+$$3, ($$2+$$3)/245.76}'
 	@if $(P)nm $< | grep -qE ' [Tt] (_malloc_r|malloc|_sbrk)$$'; then echo "error: the heap is linked in"; exit 1; fi
 	@sha256sum $@
 $(OUT).elf: $(OWN_OBJ) $(LIB_OBJ) stm32c071xb.ld

@@ -1,10 +1,10 @@
-/* STM32C071xB: 128 KB flash, 24 KB RAM. The last two flash pages hold the settings, the last 16 bytes of RAM the boot
+/* STM32C071xB: 128 KB flash, 24 KB RAM. The last four flash pages hold a pattern and the settings, the last 16 bytes of RAM the boot
    block (core/boot.h), which a reset keeps. */
 ENTRY(Reset_Handler)
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 124K
-  STORE (r)   : ORIGIN = 0x0801F000, LENGTH = 4K
+  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 120K
+  STORE (r)   : ORIGIN = 0x0801E000, LENGTH = 8K
   RAM   (xrw) : ORIGIN = 0x20000000, LENGTH = 24K - 16
   KEEP  (rw)  : ORIGIN = 0x20005FF0, LENGTH = 16
 }

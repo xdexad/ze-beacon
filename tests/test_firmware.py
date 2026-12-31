@@ -6,10 +6,16 @@ import random
 
 import pytest
 
+from ze_beacon import pattern
 from ze_beacon.proto import fields
 from ze_beacon.sim import LIGHT_MAX, TOUCH_FINGER, TOUCH_IDLE, SimBoard
 
-FESTIVE = ["garland", "classic", "tree", "snow", "candle", "champagne", "fireworks", "aurora"]
+FESTIVE = ["garland", "classic", "tree", "snow", "candle", "champagne", "fireworks", "aurora", "custom"]
+
+
+def give(board, text):
+    for line in pattern.commands(pattern.parse(text)):
+        assert board.ask(line).startswith("ok"), line
 
 
 def names(board, what):
@@ -284,6 +290,8 @@ def test_no_scene_flashes_too_fast(board, name):
     """At full light and without colour correction, at normal and at the highest speed, with hard colours."""
     for line in ("set limit 100", "set gain 100,100,100", "bright 100"):
         board.ask(line)
+    if name == "custom":  # as hard as a pattern can be
+        give(board, "white white 0 50; dark dark 0 50; red blue 0 60; blue red 0 60; dark white 50 0")
     word = "state" if name in STATES else "scene"
     tail = " ttl=80000" if word == "state" else ""
     for extra in ("", " speed=400", " speed=400 color=ff0000 color2=ffffff n=5", " speed=400 color=ffffff seed=9 n=1"):
@@ -296,6 +304,8 @@ def test_no_scene_flashes_too_fast(board, name):
 def test_normal_speed_needs_no_limiter(board, name):
     """The limiter is a safety net. A scene as designed must not touch it."""
     board.ask("set limit 100")
+    if name == "custom":
+        give(board, pattern.READY["newyear"])
     word = "state" if name in STATES else "scene"
     board.ask(f"{word} {name}" + (" ttl=80000" if word == "state" else ""))
     for _ in range(1400 if name == "classic" else 400):
@@ -327,7 +337,7 @@ def test_a_program_cannot_flash_either(board):
 def test_gestures_without_computer():
     b = SimBoard("AA", host=False)
     b.run(6000)
-    for want in [*FESTIVE[1:], FESTIVE[0]]:
+    for want in [*FESTIVE[1:-1], FESTIVE[0]]:  # "custom" is left out while there is no pattern
         tap(b)
         b.run(600)
         assert status(b)["scene"] == want
@@ -444,12 +454,12 @@ def test_flash_is_written_late_and_once(board):
         board.run(500)
     import ctypes
 
-    mem = ctypes.string_at(board.so.sim_flash(board._p), 4096)
-    slots = sum(mem[i : i + 256] != b"\xff" * 256 for i in range(0, 4096, 256))
+    mem = ctypes.string_at(board.so.sim_flash(board._p), 8192)
+    slots = sum(mem[i : i + 256] != b"\xff" * 256 for i in range(0, 8192, 256))
     assert slots == 1  # only the start show has been noted
     board.run(2500)
-    mem = ctypes.string_at(board.so.sim_flash(board._p), 4096)
-    assert sum(mem[i : i + 256] != b"\xff" * 256 for i in range(0, 4096, 256)) == 2
+    mem = ctypes.string_at(board.so.sim_flash(board._p), 8192)
+    assert sum(mem[i : i + 256] != b"\xff" * 256 for i in range(0, 8192, 256)) == 2
 
 
 def test_random_flash_content_gives_defaults():
@@ -457,7 +467,7 @@ def test_random_flash_content_gives_defaults():
     b = SimBoard("AA")
     for _ in range(50):
         mem = b.so.sim_flash(b._p)
-        for i in range(4096):
+        for i in range(8192):
             mem[i] = rng.randrange(256)
         b.reboot()
         assert fields(b.ask("get all"))["scene"] == "garland"
@@ -502,3 +512,101 @@ def test_boot_decision(board):
     board.so.sim_boot_garbage(0xB007DF11, 0, 0)  # the command
     assert boot(0) == 1
     assert boot(0) == 0
+
+
+# ---------------------------------------------------------------- patterns
+RED_GREEN = "red dark 0 500; dark green 200 300"
+
+
+def alone(b, ms=3000):
+    b.host(False, False, False)
+    b.run(ms)
+
+
+def test_a_pattern_plays_as_written(board):
+    give(board, RED_GREEN)
+    assert fields(board.ask("pattern get"))["n"] == "2" and board.ask("pattern get 1") == "ok ff1408 000000 0 500"
+    board.run(400)  # past the cross-fade
+    seen = set()
+    for _ in range(200):
+        board.run(10)
+        st = status(board)
+        seen.add((st["tip"] != "000000", st["side"] != "000000"))
+    assert {(True, False), (False, True)} <= seen
+    board.ask("scene custom speed=200")
+    assert status(board)["scene"] == "custom,speed=200"
+
+
+def test_a_saved_pattern_plays_from_a_power_bank():
+    b = SimBoard("AA")
+    b.run(6000)
+    give(b, RED_GREEN)
+    assert b.ask("save") == "ok scene=custom"
+    b.reboot()
+    alone(b)
+    assert status(b)["scene"] == "custom" and fields(b.ask("pattern get")) == {"n": "2", "max": "20", "saved": "1"}
+    picture = {status(b)["tip"] for _ in range(40) if b.run(50) is None}
+    assert {"ff1408", "000000"} <= picture
+    tap(b)
+    b.run(700)
+    assert status(b)["scene"] == "garland"
+    for _ in range(8):  # the finger comes back to it
+        tap(b)
+        b.run(700)
+    assert status(b)["scene"] == "custom"
+    assert b.ask("factory") == "ok"
+    b.reboot()
+    alone(b)
+    assert status(b)["scene"] == "garland" and fields(b.ask("pattern get"))["n"] == "0"
+
+
+def test_a_pattern_that_was_only_tried_is_gone_after_the_plug(board):
+    give(board, RED_GREEN)
+    board.ask("save")
+    give(board, "blue blue 0 100")
+    assert fields(board.ask("pattern get"))["saved"] == "0"
+    board.reboot()
+    assert board.ask("pattern get 1") == "ok ff1408 000000 0 500"
+
+
+@pytest.mark.parametrize("line", ["pattern add 1 2 3 4", "pattern add ffffff ffffff 0 49", "pattern add ffffff ffffff 60001 0",
+                                  "pattern add ffffff ffffff 0", "pattern get 1", "pattern run", "pattern x", "scene custom",
+                                  "set scene custom", "pattern get 0", "pattern new 1"])  # fmt: skip
+def test_bad_patterns(board, line):
+    assert board.ask("pattern new") == "ok n=0 max=20"
+    assert board.ask(line).startswith("err ")
+
+
+def test_twenty_steps(board):
+    board.ask("pattern new")
+    for i in range(20):
+        assert board.ask("pattern add 010203 040506 60000 60000") == f"ok n={i + 1} max=20"
+    assert board.ask("pattern add 010203 040506 0 100").startswith("err 4")
+    assert board.ask("pattern run").startswith("ok") and board.ask("scene custom phase=999 speed=400") == "ok"
+    board.run(1000)
+    assert board.ask("save").startswith("ok")
+    board.reboot()
+    assert board.ask("pattern get 20") == "ok 010203 040506 60000 60000"
+
+
+def test_power_cut_while_a_pattern_is_saved():
+    b = SimBoard("AA")
+    b.run(6000)
+    assert b.ask("set name kept") == "ok" and b.ask("save").startswith("ok")
+    old = 100
+    give(b, f"red red 0 {old}")
+    b.ask("save")
+    for new in range(101, 121):  # over both pages
+        for cut in range(0, 80):
+            b.power_cut(cut)
+            give(b, f"red red 0 {new}")
+            done = b.ask("save").startswith("ok")
+            b.reboot()
+            got = int(b.ask("pattern get 1").split()[-1])
+            assert got in (old, new) and (got == new or not done), (new, cut)
+            assert fields(b.ask("get all"))["name"] == "kept" and fields(b.ask("get all"))["scene"] == "custom"
+            if done:
+                break
+        else:
+            pytest.fail("never written")
+        old = new

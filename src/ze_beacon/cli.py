@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, proto
-from .errors import BeaconError, UsageError
+from .errors import BeaconError, CommandError, UsageError
 
 SCENE_KEYS = ("color", "color2", "speed", "level", "seed", "phase", "n", "text")
 
@@ -194,6 +194,61 @@ def cmd_save(args: argparse.Namespace) -> int:
         return 0
     with Session(args) as s:
         return report(args, s.call("save", on=args.on))
+
+
+def cmd_pattern(args: argparse.Namespace) -> int:
+    """beacon pattern [WHAT] [--save]: blinking of your own, kept and played by the board itself."""
+    from . import pattern
+
+    def send(line: str) -> list[dict[str, Any]]:
+        try:
+            reply = s.call("send", on=args.on, line=line)
+        except CommandError as e:
+            if e.code == 1:
+                raise BeaconError(
+                    "these boards have an older firmware without patterns. Run: beacon flash --all"
+                ) from None
+            raise
+        for r in reply["results"]:
+            if not r["ok"]:
+                raise BeaconError(f"{r['name']}: {r['text']}")
+        return list(reply["results"])
+
+    if args.clear and (args.what or args.save):
+        raise UsageError("--clear stands alone")
+    steps = pattern.find(args.what) if args.what else []
+    if steps and dry(args, f"{len(steps)} steps{', and save them' if args.save else ''} on {args.on or 'all'}"):
+        return 0
+    if args.clear and dry(args, f"forget the pattern on {args.on or 'all'}"):
+        return 0
+    with Session(args) as s:
+        if args.clear:
+            send("pattern clear")
+            return report(args, s.call("show", on=args.on, line="clear"), "pattern forgotten")
+        if steps:
+            for line in pattern.commands(steps):
+                send(line)
+            reply = s.call("show", on=args.on, line="scene custom")  # a daemon now knows that this look is wanted
+            if args.save:
+                return report(args, s.call("save", on=args.on), "saved, it plays without a computer too")
+            return report(args, reply, "playing, not saved yet (--save)")
+        if args.save:
+            raise UsageError("save which pattern? For example: beacon pattern newyear --save")
+        rows = []
+        for r in send("pattern get"):
+            n = int(proto.fields(r["text"])["n"])
+            get = [s.call("send", on=r["serial"], line=f"pattern get {i + 1}")["results"][0]["text"] for i in range(n)]
+            rows.append({"name": r["name"], "serial": r["serial"], "steps": get})
+    if args.json:
+        out(json.dumps(rows))
+        return 0
+    for row in rows:
+        out(f"# {row['name']}" + ("" if row["steps"] else ": no pattern"))
+        if row["steps"]:
+            out(pattern.text(row["steps"]))
+    if not any(row["steps"] for row in rows):
+        out(f"# ready to use: {', '.join(pattern.READY)}. For example: beacon pattern newyear --save")
+    return 0
 
 
 # ---------------------------------------------------------------- boards
@@ -433,6 +488,16 @@ def parser() -> argparse.ArgumentParser:
     q = add("bright", cmd_bright, "brightness 0..100, until the board is unplugged; 'beacon save' keeps it", where)
     q.add_argument("percent", type=int)
     add("save", cmd_save, "make the present look the one without a computer", where, write)
+    q = add(
+        "pattern",
+        cmd_pattern,
+        "blinking of your own, played without a computer: beacon pattern 'red green 300 700; green red 300 700' --save",
+        where,
+        write,
+    )
+    q.add_argument("what", nargs="?", help="steps 'TIP SIDE FADE HOLD; ...', a file with them, newyear, lights or glow")
+    q.add_argument("--save", action="store_true", help="keep it on the board and play it without a computer")
+    q.add_argument("--clear", action="store_true", help="forget the pattern of the board")
     q = add("name", cmd_name, "give a board a name: beacon name 1A2B3C4D tree-1", write)
     q.add_argument("board")
     q.add_argument("name")

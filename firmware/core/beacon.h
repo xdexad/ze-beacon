@@ -6,7 +6,7 @@
 #include "settings.h"
 #include "touch.h"
 
-#define FW_VERSION "0.2.0"
+#define FW_VERSION "0.3.0"
 #define PROTOCOL_VERSION 1
 #define TICK_MS 10u
 #define LINE_MAX_LEN 160
@@ -38,6 +38,8 @@ typedef struct {
   beacon_hw_t hw;
   beacon_in_t in;
   settings_t set;
+  pattern_t pattern, draft;  // the one that "custom" plays, and the one that is being sent
+  bool pattern_new;          // differs from the one in the flash
   touch_t touch;
   limiter_t lim_scene, lim_out;
   light_t out;  // what the LEDs get, 0..LIGHT_MAX

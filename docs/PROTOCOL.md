@@ -96,6 +96,21 @@ States: `idle working waiting done error busy notice`. They differ in pattern as
 | `busy` | steady red |
 | `notice` | light blue, one soft knock every two seconds |
 
+### A pattern of your own
+
+The board keeps one pattern of up to 20 steps and plays it as the scene `custom`, also without a computer.
+
+| Command | Meaning |
+|---|---|
+| `pattern new` | begin a new one; the old one plays on |
+| `pattern add <tip> <side> <fade> <hold>` | one step: two colours RRGGBB, two times in ms, 0..60000, together 50 or more |
+| `pattern run` | play the new one: the same as `scene custom` |
+| `pattern`, `pattern get` | `n` steps, `max`, `saved` (0: `save` has not stored it yet) |
+| `pattern get <i>` | step `i`, from 1, in the form of `pattern add` |
+| `pattern clear` | forget it, in the flash too |
+
+`save` stores the pattern while `custom` is shown. `scene custom` answers error 3 while there is no pattern. Since firmware 0.3.0.
+
 ### Many boards in step
 
 Scenes are functions of the scene clock, the seed and the parameters. Give all boards the same clock with `time <ms>`

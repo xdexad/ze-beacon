@@ -58,6 +58,7 @@ The board remembers scene and brightness, also without power. A tap changes only
 | `champagne` | gold bubbles rise |
 | `fireworks` | dark, a rise, a burst, fading embers |
 | `aurora` | green and violet, very slow |
+| `custom` | your own pattern, if the board has one |
 
 To give all boards the same start, while they are plugged into the computer:
 
@@ -66,6 +67,27 @@ To give all boards the same start, while they are plugged into the computer:
 .venv/bin/beacon save             # this is now the look without a computer
 .venv/bin/beacon config limit 30  # never brighter than 30 % of the full light; 50 is the factory value
 ```
+
+### Blinking of your own
+
+Write your own steps on the computer; the board keeps them and plays them by itself, on a charger or a power bank. One step is:
+colour of the tip, colour of the side, time to fade there, time to stay, both in milliseconds. After the last step it begins again.
+
+```sh
+.venv/bin/beacon pattern 'red green 300 700; green red 300 700'          # try it
+.venv/bin/beacon pattern 'red green 300 700; green red 300 700' --save   # keep it: this is now the look without a computer
+.venv/bin/beacon pattern newyear --save                                  # a ready one; there are also: lights, glow
+.venv/bin/beacon pattern --on NAME > my.txt                              # what one board holds, as a file to change
+.venv/bin/beacon pattern my.txt --save
+.venv/bin/beacon scene garland && .venv/bin/beacon save                  # back to the garland; the pattern stays on the board
+```
+
+Up to 20 steps. Colours are names (`red green blue gold warm white orange violet pink cyan dark`) or `RRGGBB`. With `--on NAME`
+only one board gets them. A tap goes through all scenes, and the pattern is one of them, called `custom`. Whatever you write, the
+board never flashes more than three times in a second.
+
+While the board hangs on a running computer it shows the quiet `idle` look, unless you start a scene. That is on purpose; on a
+charger the pattern begins after two seconds.
 
 ## 4. With a computer: one garland, and a countdown
 
@@ -98,8 +120,9 @@ This was shown with 15 simulated boards, and the rehearsal with one real board. 
 
 - Full white takes about 32 mA a board without the brightness limit (measured on one board), 15 boards about 0.5 A.
 - Every board asks for up to 100 mA, so a hub **without** its own supply is good for four. Use hubs with a supply, or chargers.
-- Some hubs switch their ports off without a computer, and some power banks switch off when so little is drawn. Test yours
-  first.
+- Some hubs switch their ports off without a computer, and some power banks switch off after a minute or so when so
+  little is drawn. A Beacon alone is a very small load. Test yours first; a mode for small devices, often two presses of the
+  button, or several Beacons on one power bank can help.
 
 ## 6. When something is wrong
 

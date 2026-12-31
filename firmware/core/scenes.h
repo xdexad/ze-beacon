@@ -19,6 +19,20 @@ typedef struct {
   char text[TEXT_MAX + 1];
 } look_t;
 
+// A pattern of the user: steps that repeat for ever. Each step fades from the one before it and then holds.
+#define PATTERN_STEPS 20
+#define PATTERN_STEP_MIN 50u     // ms, fade and hold together
+#define PATTERN_STEP_MAX 60000u  // ms, each of the two
+typedef struct {
+  uint8_t tip[3], side[3];
+  uint16_t fade, hold;
+} step_t;
+typedef struct {
+  uint16_t n;  // 0: there is none
+  step_t step[PATTERN_STEPS];
+} pattern_t;
+bool pattern_ok(pattern_t const *p);
+
 enum { KIND_FESTIVE, KIND_CALM, KIND_SIGNAL, KIND_STATE };
 
 typedef struct {
@@ -27,6 +41,7 @@ typedef struct {
   uint32_t seed;
   px_t c1, c2;
   look_t const *look;
+  pattern_t const *pattern;
 } scene_in_t;
 
 typedef struct {
@@ -40,8 +55,9 @@ extern scene_def_t const scene_table[];
 extern uint8_t const scene_count;
 
 #define SCENE_GARLAND 0  // the factory scene is the first entry
+#define SCENE_CUSTOM 8   // plays the pattern; without one it looks like the garland
 int scene_find(char const *name, bool state);  // -1: unknown
 void look_init(look_t *look, int id);
-void scene_draw(look_t const *look, uint32_t birth_seed, uint64_t clock_ms, uint32_t elapsed_ms, frame_t *out);
+void scene_draw(look_t const *look, pattern_t const *pattern, uint32_t birth_seed, uint64_t clock_ms, uint32_t elapsed_ms, frame_t *out);
 
 #endif

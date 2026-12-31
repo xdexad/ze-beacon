@@ -18,7 +18,7 @@ from .errors import BeaconError, NotFound, UsageError
 
 DFU_ID = "0483:df11"
 FLASH = 0x08000000
-IMAGE_MAX = 124 * 1024  # the last two pages hold the settings
+IMAGE_MAX = 120 * 1024  # the last four pages hold a pattern and the settings
 LINE = re.compile(
     r'Found DFU: \[([0-9a-f:]+)\] ver=([0-9a-f]+),.*?path="([^"]+)", alt=(\d+), name="([^"]*)", serial="([^"]*)"'
 )

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- `beacon pattern`: blinking of your own, up to 20 steps, stored on the board and played without a computer. Three are ready:
+  `newyear`, `lights`, `glow`. Needs firmware 0.3.0; settings of older boards are kept.
+- The New Year show keeps its lamps when music or a script starts, and a late start joins in.
+- Brightness survives flashing during quiet hours, adapters recover from faults, a hanging Lua script ends.
+
 ## 0.2.0
 
 - Daemon: many boards at once, plugged and unplugged at any time; groups, order by touch, waves over all boards, the New Year show.

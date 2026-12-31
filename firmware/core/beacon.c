@@ -4,6 +4,7 @@
 
 enum { FADE_MS = 300, SAVE_MS = 2000, SHOW_STEP_MS = 400, FRAME_TTL_MS = 1000, HOT_C = 70, COOL_C = 65, HEAT_MIN = 20 };
 enum { E_COMMAND = 1, E_ARGUMENT, E_NAME, E_RANGE, E_LENGTH, E_STORAGE };
+static char const NO_PATTERN[] = "this board has no pattern yet, see pattern add";
 
 // ---------------------------------------------------------------- reply text
 static void put(beacon_t *b, char const *s) {
@@ -104,7 +105,7 @@ static void draw(beacon_t *b) {
     uint16_t *const ch[3] = {&led->r, &led->g, &led->b};
     if (step < 6) *ch[step % 3u] = 65535;
   } else if (b->source != SRC_BASE || b->host_known) {  // dark until it is clear whether a computer is there
-    scene_draw(shown_look(b), b->hw.birth_seed, b->now + (uint64_t) b->clock_offset, (uint32_t) (b->now - b->look_since), &f);
+    scene_draw(shown_look(b), &b->pattern, b->hw.birth_seed, b->now + (uint64_t) b->clock_offset, (uint32_t) (b->now - b->look_since), &f);
   }
   uint32_t const age = (uint32_t) (b->now - b->fade_since);
   if (age < b->fade_ms) {
@@ -146,7 +147,7 @@ static void next_scene(beacon_t *b) {
   int const n = scene_count;
   for (int i = 1; i <= n; i++) {
     int const k = (id + i) % n;
-    if (scene_table[k].kind == KIND_FESTIVE) {
+    if (scene_table[k].kind == KIND_FESTIVE && (k != SCENE_CUSTOM || b->pattern.n)) {
       id = k;
       break;
     }
@@ -198,6 +199,7 @@ void beacon_init(beacon_t *b, beacon_hw_t const *hw) {
   memset(b, 0, sizeof *b);
   b->hw = *hw;
   (void) settings_load(&hw->store, &b->set);
+  (void) pattern_load(&hw->store, &b->pattern);
   touch_init(&b->touch);
   limiter_init(&b->lim_scene);
   limiter_init(&b->lim_out);
@@ -431,6 +433,7 @@ static bool start_look(beacon_t *b, int argc, char **argv, bool state) {
   if (argc < 2) return fail(b, E_ARGUMENT, "name missing");
   int const id = scene_find(argv[1], state);
   if (id < 0) return fail(b, E_NAME, state ? "unknown state" : "unknown scene");
+  if (id == SCENE_CUSTOM && !b->pattern.n) return fail(b, E_NAME, NO_PATTERN);
   look_init(&look, id);
   if (!look_params(b, argc - 2, argv + 2, &look, &ttl)) return false;
   bool const refresh = b->source == (state ? SRC_STATE : SRC_SCENE) && !memcmp(&look, &b->look, sizeof look);
@@ -487,6 +490,77 @@ static bool c_clear(beacon_t *b, int argc, char **argv) {
   (void) argc, (void) argv;
   if (b->source != SRC_BASE) show_base(b);
   put(b, "ok");
+  return true;
+}
+
+// ---------------------------------------------------------------- the pattern of the user
+static bool pattern_store(beacon_t *b) {
+  if (b->pattern_new && !pattern_save(&b->hw.store, &b->pattern)) return false;
+  b->pattern_new = false;
+  return true;
+}
+static void pattern_drop(beacon_t *b) {
+  if (b->pattern.n) b->pattern_new = true;
+  memset(&b->pattern, 0, sizeof b->pattern);
+}
+static void split_rgb(uint32_t c, uint8_t out[3]) {
+  out[0] = (uint8_t) (c >> 16);
+  out[1] = (uint8_t) (c >> 8);
+  out[2] = (uint8_t) c;
+}
+static void put_rgb(beacon_t *b, uint8_t const c[3]) {
+  put(b, " ");
+  put_hex(b, (uint32_t) c[0] << 16 | (uint32_t) c[1] << 8 | c[2], 6);
+}
+
+static bool c_pattern(beacon_t *b, int argc, char **argv) {
+  static char const usage[] = "pattern new | add RRGGBB RRGGBB fade hold | run | get [i] | clear";
+  char const *const what = argc > 1 ? argv[1] : "get";
+  uint32_t i;
+  if (!strcmp(what, "add")) {
+    uint32_t tip, side, fade, hold;
+    if (argc != 6) return fail(b, E_ARGUMENT, usage);
+    if (!color(argv[2], &tip) || !color(argv[3], &side)) return fail(b, E_RANGE, "color is RRGGBB");
+    if (!number(argv[4], PATTERN_STEP_MAX, &fade) || !number(argv[5], PATTERN_STEP_MAX, &hold) || fade + hold < PATTERN_STEP_MIN)
+      return fail(b, E_RANGE, "fade and hold 0..60000 ms, together 50 or more");
+    if (b->draft.n >= PATTERN_STEPS) return fail(b, E_RANGE, "20 steps at most");
+    step_t *const s = &b->draft.step[b->draft.n++];
+    split_rgb(tip, s->tip);
+    split_rgb(side, s->side);
+    s->fade = (uint16_t) fade;
+    s->hold = (uint16_t) hold;
+  } else if (!strcmp(what, "get") && argc == 3) {
+    if (!number(argv[2], PATTERN_STEPS, &i) || i < 1 || i > b->pattern.n) return fail(b, E_RANGE, "no such step");
+    step_t const *const s = &b->pattern.step[i - 1u];
+    put(b, "ok");
+    put_rgb(b, s->tip);
+    put_rgb(b, s->side);
+    put(b, " "), put_uint(b, s->fade);
+    put(b, " "), put_uint(b, s->hold);
+    return true;
+  } else if (argc > 2) {
+    return fail(b, E_ARGUMENT, usage);
+  } else if (!strcmp(what, "new")) {
+    memset(&b->draft, 0, sizeof b->draft);
+  } else if (!strcmp(what, "run")) {
+    look_t look;
+    if (!b->draft.n) return fail(b, E_ARGUMENT, "no steps, use pattern add");
+    if (memcmp(&b->pattern, &b->draft, sizeof b->draft)) b->pattern = b->draft, b->pattern_new = true;
+    look_init(&look, SCENE_CUSTOM);
+    show(b, SRC_SCENE, &look, 0);
+    b->on = true;
+  } else if (!strcmp(what, "clear")) {
+    pattern_drop(b);
+    cross_fade(b, FADE_MS);
+    if (!pattern_store(b)) return fail(b, E_STORAGE, "flash write failed");
+  } else if (strcmp(what, "get")) {
+    return fail(b, E_ARGUMENT, usage);
+  }
+  put(b, "ok");
+  bool const draft = !strcmp(what, "new") || !strcmp(what, "add");
+  kv(b, "n", draft ? b->draft.n : b->pattern.n);
+  kv(b, "max", PATTERN_STEPS);
+  if (!draft) kv(b, "saved", !b->pattern_new);
   return true;
 }
 
@@ -562,6 +636,7 @@ static bool c_set(beacon_t *b, int argc, char **argv) {
     int id = parts > 0 ? scene_find(part[0], false) : -1;
     if (id < 0 && parts > 0) id = scene_find(part[0], true);
     if (id < 0) return fail(b, E_NAME, "unknown scene");
+    if (id == SCENE_CUSTOM && !b->pattern.n) return fail(b, E_NAME, NO_PATTERN);
     look_init(&look, id);
     if (!look_params(b, parts - 1, part + 1, &look, NULL)) return false;
     *(k == K_SCENE ? &b->set.scene : &b->set.idle) = look;
@@ -597,6 +672,8 @@ static bool c_save(beacon_t *b, int argc, char **argv) {
     b->set.scene.color2 = (uint32_t) (b->frame.side.r >> 8) << 16 | (b->frame.side.g & 0xFF00u) | b->frame.side.b >> 8;
   }
   b->set.bright = b->bright;
+  // the pattern first: a power cut between the two must not leave a name without its picture
+  if (b->set.scene.id == SCENE_CUSTOM && !pattern_store(b)) return fail(b, E_STORAGE, "flash write failed");
   if (!store(b)) return fail(b, E_STORAGE, "flash write failed");
   put(b, "ok");
   put_key(b, K_SCENE);
@@ -608,8 +685,9 @@ static bool c_factory(beacon_t *b, int argc, char **argv) {
   settings_default(&b->set);
   b->set.shown_build = shown;
   b->bright = b->set.bright;
+  pattern_drop(b);
   show_base(b);
-  if (!store(b)) return fail(b, E_STORAGE, "flash write failed");
+  if (!pattern_store(b) || !store(b)) return fail(b, E_STORAGE, "flash write failed");
   put(b, "ok");
   return true;
 }
@@ -667,7 +745,7 @@ static struct {
     {"state", c_state},   {"scenes", c_scenes}, {"states", c_states},   {"bright", c_bright}, {"off", c_off},
     {"on", c_on},         {"clear", c_clear},   {"set", c_set},         {"get", c_get},       {"save", c_save},
     {"factory", c_factory}, {"ping", c_ping},   {"time", c_time},       {"events", c_events}, {"selftest", c_selftest},
-    {"dfu", c_dfu},       {"reboot", c_reboot}, {"help", c_help},
+    {"dfu", c_dfu},       {"reboot", c_reboot}, {"pattern", c_pattern}, {"help", c_help},
 };
 
 static bool c_help(beacon_t *b, int argc, char **argv) {

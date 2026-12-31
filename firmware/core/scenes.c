@@ -337,6 +337,34 @@ static void d_morse(scene_in_t const *in, frame_t *out) {  // 200 ms a dot: slow
   out->side = px_scale(in->c1, on ? PCT(40) : PCT(8));
 }
 
+bool pattern_ok(pattern_t const *p) {
+  if (p->n > PATTERN_STEPS) return false;
+  for (uint32_t i = 0; i < p->n; i++) {
+    step_t const *const s = &p->step[i];
+    if (s->fade > PATTERN_STEP_MAX || s->hold > PATTERN_STEP_MAX || s->fade + s->hold < PATTERN_STEP_MIN) return false;
+  }
+  return true;
+}
+
+static px_t px_bytes(uint8_t const c[3]) { return px_rgb((uint32_t) c[0] << 16 | (uint32_t) c[1] << 8 | c[2]); }
+
+static void d_custom(scene_in_t const *in, frame_t *out) {
+  pattern_t const *const p = in->pattern;
+  if (!p || p->n == 0) {
+    d_garland(in, out);
+    return;
+  }
+  uint32_t total = 0, i = 0;
+  for (uint32_t k = 0; k < p->n; k++) total += (uint32_t) p->step[k].fade + p->step[k].hold;  // up to 2.4 million
+  uint32_t at = (in->t % total + total / 1000u * in->look->phase) % total;
+  while (at >= (uint32_t) p->step[i].fade + p->step[i].hold) at -= (uint32_t) p->step[i].fade + p->step[i].hold, i++;
+  step_t const *const to = &p->step[i];
+  step_t const *const from = &p->step[(i ? i : p->n) - 1u];
+  uint32_t const k = at < to->fade ? ease16(ramp16(at, to->fade)) : 65535u;
+  out->tip = px_mix(px_bytes(from->tip), px_bytes(to->tip), k);
+  out->side = px_mix(px_bytes(from->side), px_bytes(to->side), k);
+}
+
 // ---------------------------------------------------------------- states: different in pattern as well as in colour
 static void d_idle(scene_in_t const *in, frame_t *out) {
   out->tip = px_scale(in->c1, PCT(16) + mul16(wave16(phase16(in->t, 9000)), PCT(12)));
@@ -397,6 +425,7 @@ scene_def_t const scene_table[] = {
     {"champagne", 0xFFA028, 0xFFE0A0, d_champagne, KIND_FESTIVE},
     {"fireworks", 0, 0, d_fireworks, KIND_FESTIVE},
     {"aurora", 0x20E060, 0x7020E0, d_aurora, KIND_FESTIVE},
+    {"custom", WARM, 0, d_custom, KIND_FESTIVE},  // SCENE_CUSTOM
     {"ocean", 0x0428A0, 0x10A0C0, d_ocean, KIND_CALM},
     {"sunrise", 0, 0, d_sunrise, KIND_CALM},
     {"rain", 0x305080, 0xB0D8FF, d_rain, KIND_CALM},
@@ -435,7 +464,7 @@ void look_init(look_t *look, int id) {
   look->level = 100;
 }
 
-void scene_draw(look_t const *look, uint32_t birth_seed, uint64_t clock_ms, uint32_t elapsed_ms, frame_t *out) {
+void scene_draw(look_t const *look, pattern_t const *pattern, uint32_t birth_seed, uint64_t clock_ms, uint32_t elapsed_ms, frame_t *out) {
   scene_def_t const *const def = &scene_table[look->id < scene_count ? look->id : 0];
   scene_in_t in;
   in.t = (uint32_t) (clock_ms * look->speed / 100u);
@@ -444,6 +473,7 @@ void scene_draw(look_t const *look, uint32_t birth_seed, uint64_t clock_ms, uint
   in.c1 = px_rgb(look->color == COLOR_DEFAULT ? def->color : look->color);
   in.c2 = px_rgb(look->color2 == COLOR_DEFAULT ? def->color2 : look->color2);
   in.look = look;
+  in.pattern = pattern;
   def->draw(&in, out);
   uint32_t const k = PCT(look->level > 100u ? 100u : look->level);
   out->tip = px_scale(out->tip, k);
