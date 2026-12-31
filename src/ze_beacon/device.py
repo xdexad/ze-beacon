@@ -53,8 +53,9 @@ def find_ports(real: bool = True, simulated: bool = True) -> list[Port]:
         for rack in paths.sim_dir().iterdir():
             if not (rack.name.isdigit() and _alive(int(rack.name))):
                 continue
-            with contextlib.suppress(OSError):
-                found += [Port(str(link.resolve(strict=True)), link.name, True) for link in rack.iterdir()]
+            for link in list(rack.iterdir()):
+                with contextlib.suppress(OSError):  # one that is just pulled out must not take the others along
+                    found.append(Port(str(link.resolve(strict=True)), link.name, True))
     return sorted(found, key=lambda p: (p.simulated, p.serial))
 
 

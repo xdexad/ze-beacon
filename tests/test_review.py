@@ -238,3 +238,12 @@ def test_errors_while_opening_are_ours(own_world):
         with pytest.MonkeyPatch.context() as m:
             m.setattr("serial.Serial", lambda *a, **k: (_ for _ in ()).throw(threading.ThreadError("termios")))
             Beacon(port)
+
+
+def test_a_vanishing_link_does_not_hide_the_others(own_world):
+    from ze_beacon import find_ports
+
+    with Rack(3) as rack:
+        rack._links[sim_serial(2)].unlink()
+        rack._links[sim_serial(2)].symlink_to("/dev/pts/no-such")
+        assert [p.serial for p in find_ports()] == [sim_serial(1), sim_serial(3)]
