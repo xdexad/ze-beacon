@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" role="img" aria-label="A photo will follow">
+  <rect x="2" y="2" width="956" height="316" rx="14" fill="#8b949e" fill-opacity=".08" stroke="#8b949e" stroke-opacity=".6" stroke-width="2" stroke-dasharray="10 8"/>
+  <g fill="none" stroke="#8b949e" stroke-width="4" stroke-linejoin="round">
+    <path d="M436 112h20l10-16h28l10 16h20a8 8 0 0 1 8 8v56a8 8 0 0 1-8 8h-88a8 8 0 0 1-8-8v-56a8 8 0 0 1 8-8z"/>
+    <circle cx="480" cy="146" r="20"/>
+  </g>
+  <text x="480" y="232" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" fill="#8b949e">Photo coming soon</text>
+</svg>

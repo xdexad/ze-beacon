@@ -2,9 +2,8 @@
 
 A small open USB status light: two RGB LEDs, one touch key, an STM32. It shows what a computer is doing, or simply glows.
 
-![Fifteen simulated Beacons with the scene "garland"](docs/images/garland.svg)
-
-*Drawn by the simulator, which runs the light code of the firmware. Not a photo.*
+<!-- Photo: put it into docs/images/ and change the file name in the next line. -->
+![A photo of the lamp will follow](docs/images/photo.svg)
 
 - **As a lamp**: garland, candle, aurora and more, from any USB charger, without a computer.
 - **As a signal**: a build broke, an agent waits for you, a server is down, a message came. One glance is enough.
